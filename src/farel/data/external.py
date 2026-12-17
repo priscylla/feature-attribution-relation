@@ -378,6 +378,7 @@ def screen_external(
     typing_config: Any,
     thresholds: Any,
     progress: Callable[[str], None] | None = None,
+    overrides: Any = None,
 ) -> pd.DataFrame:
     """Screen external candidates; returns one row per candidate with status and reasons.
 
@@ -425,7 +426,8 @@ def screen_external(
             continue
         keep = ~y_raw.isna().to_numpy()
         X, y_raw = X.loc[keep].reset_index(drop=True), y_raw.loc[keep].reset_index(drop=True)
-        feats = type_features(X, source_types, typing_config)
+        feats = type_features(X, source_types, typing_config,
+                              overrides.for_dataset(key) if overrides is not None else None)
         summary = summarise_typing(feats)
         t3_ex, t3_review = tier3_reasons(summary, len(X), criteria)
         k = y_raw.astype(str).nunique()

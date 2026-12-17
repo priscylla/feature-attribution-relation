@@ -206,3 +206,10 @@ overrides:
       MADELON is an artificial dataset; its description states it is a two-class
       problem with continuous input variables (integer-valued in [0, 999]). Few
       distinct values in this column reflect the generator, not category codes.
+  - dataset_id: uci-850   # Raisin
+    feature: Area
+    decision: numeric
+    reason: >-
+      UCI Raisin attribute 'Area': number of pixels within the raisin boundary (a
+      continuous-scale measurement); unique per row because it is a count over
+      many possible values, not an identifier (Cinar, Koklu and Tasdemir 2020).

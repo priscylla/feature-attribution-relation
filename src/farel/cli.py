@@ -112,7 +112,8 @@ def _cmd_data_manifest(args: argparse.Namespace) -> int:
     split = SplitConfig(max_train_instances=args.max_train)
     manifest = BenchmarkManifest(
         manifest_id=args.id,
-        status="draft" if len(pending) else "final",
+        # A manifest is final only after the project lead's approval (--final).
+        status="final" if (args.final and not len(pending)) else "draft",
         created_at_utc=datetime.now(UTC).isoformat(timespec="seconds"),
         description=args.description,
         criteria=load_config(args.config, DiscoveryConfig).criteria,
@@ -195,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     man.add_argument("--origins", default="configs/datasets/dataset_origin.yaml")
     man.add_argument("--external", default=None,
                      help="reviewed external screening CSV (UCI) to include")
+    man.add_argument("--final", action="store_true",
+                     help="mark the manifest final (only after project-lead approval)")
     man.add_argument("--allow-pending", action="store_true",
                      help="write a draft manifest despite unresolved candidates")
     man.set_defaults(func=_cmd_data_manifest)
