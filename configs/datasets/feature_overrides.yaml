@@ -7,4 +7,202 @@
 #     feature: preg
 #     decision: numeric        # numeric | categorical
 #     reason: "Number of pregnancies: a genuine count"
-overrides: []
+overrides:
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V4
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 4, F01[N-N]: Frequency of N-N at topological distance 1: a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V19
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 19, nN-N: Number of N hydrazines: a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V20
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 20, nArNO2: Number of nitro groups (aromatic): a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V21
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 21, nCRX3: Number of CRX3: a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V26
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 26, N-073: atom-centred fragment count (Ar2NH / Ar3N / Ar2N-Al / R..N..R): a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V32
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 32, nCrt: Number of ring tertiary C(sp3): a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V35
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 35, nHDon: Number of donor atoms for H-bonds (N and O): a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V38
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 38, nN: Number of Nitrogen atoms: a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1494   # qsar-biodeg
+    feature: V40
+    decision: numeric
+    reason: >-
+      UCI QSAR biodegradation attribute 40, nArCOOR: Number of esters (aromatic): a molecular count
+      descriptor (genuine discrete numeric). Column mapping V<i> = UCI attribute i
+      verified: the only binary columns are V24, V25, V29 (UCI presence/absence
+      attributes 24, 25, 29).
+  - dataset_id: openml-1049   # NASA MDP (pc4)
+    feature: DECISION_DENSITY
+    decision: numeric
+    reason: >-
+      NASA Metrics Data Program McCabe/Halstead static-code metric (ratio of condition count to decision count);
+      the dataset description states all features come from McCabe and Halstead
+      feature extractors of source code. A numeric metric, not a category code.
+  - dataset_id: openml-1049   # NASA MDP (pc4)
+    feature: LOC_CODE_AND_COMMENT
+    decision: numeric
+    reason: >-
+      NASA Metrics Data Program McCabe/Halstead static-code metric (count of source lines containing both code and comment);
+      the dataset description states all features come from McCabe and Halstead
+      feature extractors of source code. A numeric metric, not a category code.
+  - dataset_id: openml-1049   # NASA MDP (pc4)
+    feature: PARAMETER_COUNT
+    decision: numeric
+    reason: >-
+      NASA Metrics Data Program McCabe/Halstead static-code metric (number of parameters of a module);
+      the dataset description states all features come from McCabe and Halstead
+      feature extractors of source code. A numeric metric, not a category code.
+  - dataset_id: openml-1050   # NASA MDP (pc3)
+    feature: LOC_CODE_AND_COMMENT
+    decision: numeric
+    reason: >-
+      NASA Metrics Data Program McCabe/Halstead static-code metric (count of source lines containing both code and comment);
+      the dataset description states all features come from McCabe and Halstead
+      feature extractors of source code. A numeric metric, not a category code.
+  - dataset_id: openml-1050   # NASA MDP (pc3)
+    feature: PARAMETER_COUNT
+    decision: numeric
+    reason: >-
+      NASA Metrics Data Program McCabe/Halstead static-code metric (number of parameters of a module);
+      the dataset description states all features come from McCabe and Halstead
+      feature extractors of source code. A numeric metric, not a category code.
+  - dataset_id: openml-1485   # madelon
+    feature: V91
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V155
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V169
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V174
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V199
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V229
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V277
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V281
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V284
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V333
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V403
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V405
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.
+  - dataset_id: openml-1485   # madelon
+    feature: V424
+    decision: numeric
+    reason: >-
+      MADELON is an artificial dataset; its description states it is a two-class
+      problem with continuous input variables (integer-valued in [0, 999]). Few
+      distinct values in this column reflect the generator, not category codes.

@@ -9,7 +9,9 @@ Two kinds of checks:
   repeated observations, concealed provenance, predefined splits, ordered rows.
 * **Data checks** (tier 3): exact duplicate rows and duplicates with
   conflicting labels; row-order dependence (a runs test on the target, lag-1
-  autocorrelation of the features in file order); non-finite values. Each
+  autocorrelation of the features in file order); non-finite values; cells
+  equal to common numeric sentinel codes (e.g. -999), which may be
+  undocumented missing-value conventions (never converted automatically). Each
   check above its threshold raises a review flag.
 
 Flags are never resolved automatically. A reviewed decision
@@ -29,6 +31,7 @@ from pydantic import Field
 from farel.config.base import FrozenConfig
 
 EXCLUDE_BINARIZED = "upstream_binarized_target"
+SENTINEL_CODES = (-99999.0, -9999.0, -999.0, 999.0, 9999.0, 99999.0)
 
 _BINARIZED = re.compile(r"binari[sz]ed version of the original data ?set", re.I)
 _DESCRIPTION_FLAGS: dict[str, re.Pattern[str]] = {
@@ -121,6 +124,8 @@ def data_quality(X: pd.DataFrame, y: pd.Series) -> dict[str, Any]:
         "target_runs_z": runs_test_z(y_str.to_numpy()),
         "feature_acf1_median": float(np.median(acfs)) if acfs else 0.0,
         "nonfinite_values": int(np.isinf(values).sum()),
+        "sentinel_code_cells": int(np.isin(values, SENTINEL_CODES).sum()),
+        "sentinel_code_rows": int(np.isin(values, SENTINEL_CODES).any(axis=1).sum()),
     }
 
 
@@ -135,4 +140,7 @@ def quality_flags(q: dict[str, Any], t: QualityThresholds) -> list[str]:
                      f"acf={q['feature_acf1_median']:.2f}")
     if q["nonfinite_values"]:
         flags.append(f"review_quality:nonfinite_values:{q['nonfinite_values']}")
+    if q.get("sentinel_code_cells"):
+        flags.append(f"review_quality:possible_sentinel_codes:{q['sentinel_code_cells']}"
+                     f"_cells_{q['sentinel_code_rows']}_rows")
     return flags

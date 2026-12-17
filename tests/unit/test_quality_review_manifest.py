@@ -78,6 +78,12 @@ def test_data_quality_duplicates_conflicts_and_order():
     X3 = X.copy()
     X3.iloc[5, 0] = np.inf
     assert data_quality(X3, y)["nonfinite_values"] == 1
+    X4 = X.copy()
+    X4.iloc[[3, 4], 1] = -999.0
+    q4 = data_quality(X4, y)
+    assert q4["sentinel_code_cells"] == 2 and q4["sentinel_code_rows"] == 2
+    assert any("possible_sentinel_codes:2_cells_2_rows" in f
+               for f in quality_flags(q4, QualityThresholds()))
 
 
 # --------------------------------------------------------------------------- review

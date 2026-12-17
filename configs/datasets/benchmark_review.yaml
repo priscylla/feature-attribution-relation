@@ -1,0 +1,207 @@
+# Reviewed benchmark decisions (ADR-008). Every decision states the criteria
+# (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
+# review_version on every change.
+review_version: 2
+
+families:
+  - family_id: nasa-mdp
+    description: >-
+      NASA Metrics Data Program software-defect datasets (PROMISE): different
+      software projects described by the same McCabe/Halstead metric schema.
+      Related, not duplicates; analysed as a cluster.
+    members: [openml-1049, openml-1050, openml-1053, openml-1063, openml-1067, openml-1068]
+
+decisions:
+  # --- Grinsztajn versions derived from excluded originals (policy 4A) --------
+  - dataset_key: openml-44126
+    decision: exclude
+    criteria: [C2, C9]
+    reason: Grinsztajn version of bank-marketing; categorical predictors removed upstream.
+    evidence: Original openml-1461 has 9 categorical predictors; this version keeps 7 of 16 predictors and is class-balanced.
+  - dataset_key: openml-44120
+    decision: exclude
+    criteria: [C2, C9]
+    reason: Grinsztajn version of electricity; categorical predictor removed upstream; time-ordered market data.
+    evidence: Original openml-151 has a categorical predictor (day); prices set every five minutes (temporal).
+  - dataset_key: openml-44121
+    decision: exclude
+    criteria: [C1, C2, C9]
+    reason: Grinsztajn version of covertype; multi-class target binarised and categorical predictors removed upstream.
+    evidence: Original openml-1596 has 7 classes and 44 categorical predictors; this version has 10 predictors.
+  - dataset_key: openml-45022
+    decision: exclude
+    criteria: [C1, C2, C9]
+    reason: Grinsztajn version of Diabetes130US; 3-class target binarised and categorical predictors removed upstream.
+    evidence: Original openml-4541 has 3 classes and 36 categorical predictors; this version has 7 predictors.
+  - dataset_key: openml-45021
+    decision: exclude
+    criteria: [C1, C9]
+    reason: Grinsztajn version of jannis; 4-class target binarised upstream.
+    evidence: Original openml-41168 has 4 classes.
+  - dataset_key: openml-44130
+    decision: exclude
+    criteria: [C1, C2, C9]
+    reason: Grinsztajn version of eye_movements; 3-class target binarised and categorical predictors removed upstream.
+    evidence: Original openml-1044 has 3 classes and 3 categorical predictors; this version keeps 20 of 27 predictors.
+  # --- Grinsztajn class-balanced copies of eligible originals (policy 4B) -----
+  - dataset_key: openml-44125
+    decision: exclude
+    criteria: [C9]
+    reason: Class-balanced, truncated Grinsztajn copy of MagicTelescope; the unmodified original openml-1120 is used.
+    evidence: Minority fraction 0.500 (13,376 rows) vs 0.352 in openml-1120 (19,020 rows).
+  - dataset_key: openml-44128
+    decision: exclude
+    criteria: [C9]
+    reason: Class-balanced, truncated Grinsztajn copy of MiniBooNE; the unmodified original openml-41150 is preferred.
+    evidence: Minority fraction 0.500 (72,998 rows) vs 0.281 in openml-41150 (130,064 rows).
+  - dataset_key: openml-44129
+    decision: exclude
+    criteria: [C9]
+    reason: Class-balanced Grinsztajn copy of Higgs with predictors removed (24 of 28).
+    evidence: Minority fraction 0.500; 24 predictors vs 28 in the other Higgs versions.
+  - dataset_key: openml-45019
+    decision: exclude
+    criteria: [C9]
+    reason: Class-balanced Grinsztajn copy of Bioresponse with most predictors removed upstream (419 of 1,776).
+    evidence: Original openml-4134 has 1,776 predictors (itself excluded by C7, d > 500).
+  # --- Grinsztajn-only datasets verified against provenance criteria (4C) -----
+  - dataset_key: openml-45028
+    decision: exclude
+    criteria: [C1]
+    reason: california housing is a regression dataset; the binary target was derived upstream.
+    evidence: Description links the source to Torgo's regression repository (cal_housing); exactly balanced classes.
+  - dataset_key: openml-44089
+    decision: exclude
+    criteria: [C9]
+    reason: Artificially class-balanced version of GiveMeSomeCredit; the unbalanced original is not in the candidate pool.
+    evidence: Minority fraction exactly 0.500, while the original Kaggle GiveMeSomeCredit training data are strongly imbalanced (approximately 7% positive).
+  - dataset_key: openml-45020
+    decision: exclude
+    criteria: [C2, C9]
+    reason: Categorical predictors (gender, education, marital status) removed upstream; class-balanced.
+    evidence: Predictors are x1 and x5-x23 (x2-x4 absent); original openml-42477 has minority fraction 0.221 (6,636 of 30,000) vs 0.500 here.
+  - dataset_key: openml-45026
+    decision: exclude
+    criteria: [C2, C9]
+    reason: Truncated, class-balanced HELOC version with a categorical-coded predictor removed; transformations not verifiable.
+    evidence: 10,000 rows with minority fraction 0.500; predictor MaxDelqEver of the original FICO data is absent.
+  # --- Temporal structure ------------------------------------------------------
+  - dataset_key: openml-1487
+    decision: exclude
+    criteria: [C10]
+    reason: Temporal dependence (daily ozone measurements); a random i.i.d. split is not valid. Excluded by the project lead.
+    evidence: UCI ozone level detection data (daily observations 1998-2004).
+  - dataset_key: openml-1471
+    decision: exclude
+    criteria: [C10]
+    reason: Temporal dependence; a random i.i.d. split would leak information between neighbouring time points.
+    evidence: Description - "All data is from one continuous EEG measurement ... All values are in chronological order".
+  - dataset_key: openml-23517
+    decision: exclude
+    criteria: [C10]
+    reason: Encrypted stock-market data with hidden time-period (era) structure; temporal and grouped dependence cannot be accounted for.
+    evidence: Description - "cleaned, regularized and encrypted global equity data"; no era identifier provided.
+  # --- Concealed provenance (AutoML challenge datasets) -----------------------
+  - dataset_key: openml-41146
+    decision: exclude
+    criteria: [C9, C10]
+    reason: ChaLearn AutoML challenge dataset with concealed source and preprocessing; upstream transformations cannot be verified.
+    evidence: Description states datasets are "pre-formatted in given feature representations" from undisclosed sources.
+  - dataset_key: openml-41144
+    decision: exclude
+    criteria: [C9, C10]
+    reason: AutoML challenge dataset with concealed identity and preprocessing.
+    evidence: Description - "The identity of the datasets and the type of data is concealed".
+  - dataset_key: openml-41145
+    decision: exclude
+    criteria: [C9, C10]
+    reason: AutoML challenge dataset with concealed identity and preprocessing.
+    evidence: Description - "The identity of the datasets and the type of data is concealed".
+  # --- Tier-3 review of the remaining candidates (review_version 2) -------------
+  - dataset_key: openml-23512
+    decision: include
+    resolves: [review_provenance:predefined_split]
+    reason: >-
+      HIGGS version preferred by the project lead; provenance verified. The
+      predefined split in the description refers to the full UCI file and is not
+      used (our own stratified split applies).
+    evidence: >-
+      All 98,049 complete rows of openml-23512 occur (permuted) among the first
+      98,060 rows of UCI HIGGS.csv.gz (Monte Carlo events, generated
+      independently). One row has its last 9 values missing, consistent with a
+      truncated record; it is retained and imputed with train-only medians.
+  - dataset_key: openml-42769
+    decision: exclude
+    criteria: [C9]
+    reason: Another version of HIGGS; one version per related group, and openml-23512 is preferred and verified.
+    evidence: Related group with openml-23512 and openml-44129 (same source, same 28 predictors as 23512).
+  - dataset_key: openml-41156
+    decision: exclude
+    criteria: [C2, C9]
+    reason: >-
+      ChaLearn AutoML dataset with concealed provenance (the replacement
+      candidate for the pilot); its structure indicates upstream encoding of
+      categorical variables.
+    evidence: >-
+      Description: "The identity of the datasets and the type of data is
+      concealed"; 40 of 48 predictors are binary indicators and 2 are constant;
+      92 cells equal 999 (undocumented).
+  - dataset_key: openml-1053
+    decision: exclude
+    criteria: [C10]
+    reason: Severe duplicate and conflicting records (data-quality rule, provisional thresholds 10% / 1%).
+    evidence: >-
+      18.1% of rows duplicate an earlier row (features and label) and 8.2% share
+      features with a differently labelled row; NASA defect data quality issues are
+      documented by Shepperd et al. (2013, IEEE TSE 39).
+  - dataset_key: openml-1067
+    decision: exclude
+    criteria: [C10]
+    reason: Severe duplicate and conflicting records (data-quality rule, provisional thresholds 10% / 1%).
+    evidence: 42.5% duplicate rows and 12.0% conflicting-label rows; see Shepperd et al. (2013).
+  - dataset_key: openml-1049
+    decision: include
+    resolves: [review_quality:duplicate_rows, review_quality:conflicting_labels]
+    reason: Duplicates and conflicts below the provisional thresholds (10% / 1%); member of the nasa-mdp family.
+    evidence: 7.8% duplicate rows, 0.21% conflicting-label rows.
+  - dataset_key: openml-1050
+    decision: include
+    resolves: [review_quality:duplicate_rows, review_quality:conflicting_labels]
+    reason: Duplicates and conflicts below the provisional thresholds (10% / 1%); member of the nasa-mdp family.
+    evidence: 7.9% duplicate rows, 0.58% conflicting-label rows.
+  - dataset_key: openml-44
+    decision: include
+    resolves: [review_quality:duplicate_rows, review_quality:conflicting_labels,
+               review_quality:row_order_dependence]
+    reason: Duplicates and conflicts below the provisional thresholds (10% / 1%); class-sorted file.
+    evidence: 8.5% duplicate rows, 0.13% conflicting-label rows. The file is sorted by class (long runs of each label; runs-test z strongly negative); rows are independent records and the stratified random split removes the ordering.
+  - dataset_key: openml-1120
+    decision: include
+    resolves: [review_quality:row_order_dependence]
+    reason: Monte Carlo simulated events in a class-sorted file.
+    evidence: The file is sorted by class (long runs of each label; runs-test z strongly negative); rows are independent records and the stratified random split removes the ordering. Feature autocorrelation 0.02.
+  - dataset_key: openml-1494
+    decision: include
+    resolves: [review_quality:row_order_dependence]
+    reason: Independent chemicals in a class-sorted file.
+    evidence: The file is sorted by class (long runs of each label; runs-test z strongly negative); rows are independent records and the stratified random split removes the ordering. Feature autocorrelation 0.29 follows from class sorting.
+  - dataset_key: openml-40983
+    decision: include
+    resolves: [review_quality:row_order_dependence]
+    reason: >-
+      Image segments in a class-sorted file. Segments come from one remote-sensing
+      image, so residual spatial dependence cannot be excluded (stated limitation).
+    evidence: The file is sorted by class (long runs of each label; runs-test z strongly negative); rows are independent records and the stratified random split removes the ordering. Feature autocorrelation 0.38.
+  - dataset_key: openml-41138
+    decision: include
+    resolves: [review_provenance:predefined_split, review_quality:possible_sentinel_codes]
+    reason: >-
+      The challenge's predefined train/test split is not used (our stratified
+      split applies). The three large values are single cells of one counter
+      feature, not a repeated code.
+    evidence: Values 999, 9999 and 99999 occur once each, all in feature by_000.
+  - dataset_key: openml-1485
+    decision: include
+    resolves: [review_quality:possible_sentinel_codes]
+    reason: The single value 999 is the maximum of the documented integer range of this artificial dataset.
+    evidence: All MADELON values lie in [0, 999]; 999 occurs in one cell.

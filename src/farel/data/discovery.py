@@ -434,7 +434,7 @@ def _sources_table(
 def inventory_funnel(inventory: pd.DataFrame) -> pd.DataFrame:
     """Counts of candidates surviving each screening tier."""
     total = len(inventory)
-    tiers = ["resolution", "tier1", "tier2", "rules", "tier3"]
+    tiers = ["resolution", "tier1", "tier2", "rules", "tier3", "review"]
     rows = [{"stage": "candidates (unique datasets + unresolved tasks)", "remaining": total}]
     remaining = total
     excl = inventory.get("excluded_at_tier", pd.Series([""] * total)).fillna("")

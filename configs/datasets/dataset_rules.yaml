@@ -6,8 +6,15 @@
 # - unresolved_conventions: suspected, undocumented conventions -> exclude.
 # Increment rules_version on every change. A dataset's own entry is part of its
 # artifact identity.
-rules_version: 1
+rules_version: 4
 rules:
+  - dataset_key: openml-1120   # MagicTelescope
+    positive_class:
+      label: g
+      source: >-
+        OpenML dataset 1120 description, attribute 11: "class: g,h # gamma
+        (signal), hadron (background)". Gamma (signal) designated as the
+        positive class by the project lead (2026-12-17).
   - dataset_key: openml-37   # diabetes (Pima Indians Diabetes Database)
     positive_class:
       label: tested_positive
@@ -25,3 +32,23 @@ rules:
           exists. Treating zeros as missing would be an undocumented
           assumption; treating them as measurements is implausible.
         action: exclude
+  - dataset_key: openml-41150   # MiniBooNE
+    unresolved_conventions:
+      - description: >-
+          468 of 130,064 events have the value -999 in all 50 particle-ID
+          variables (457 background, 11 signal); these rows are identical
+          feature vectors with conflicting labels.
+        evidence: >-
+          The source documentation (OpenML 41150 / UCI MiniBooNE description:
+          "50 particle ID variables (real) for each event") does not document
+          -999 as a missing-value code. Treating it as missing would be an
+          undocumented assumption; treating it as a measurement is implausible.
+        action: exclude
+  - dataset_key: openml-23512   # higgs
+    positive_class:
+      label: "1"
+      source: >-
+        OpenML dataset 23512 description (UCI HIGGS): "The first column is the
+        class label (1 for signal, 0 for background)". Signal designated as the
+        positive class, consistent with the project lead's decision for
+        MagicTelescope (gamma signal positive).

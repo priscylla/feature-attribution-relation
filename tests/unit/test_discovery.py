@@ -248,7 +248,7 @@ def test_inventory_tiers_funnel_sources_and_provenance(tmp_path):
     funnel = inventory_funnel(result["inventory"]).set_index("stage")
     assert funnel.loc["candidates (unique datasets + unresolved tasks)", "remaining"] == 6
     assert funnel.loc["after resolution", "excluded"] == 1   # task 999
-    assert funnel.loc["after tier3", "remaining"] == 2        # datasets 1 and 5
+    assert funnel.loc["after review", "remaining"] == 2       # datasets 1 and 5
 
     sources = result["sources"].set_index("label")
     tz = json.loads(sources.loc["tz", "version_info"])
