@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 7
+review_version: 8
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -796,6 +796,14 @@ decisions:
   reason: Independent patient records stored in file order; mild ordering only.
   evidence: Runs-test z = -4.8 and median feature lag-1 autocorrelation 0.11; the stratified random split
     removes the ordering.
+- dataset_key: openml-1063
+  decision: exclude
+  criteria:
+  - C10
+  reason: Severe duplicate and conflicting records (thresholds 10% / 1%); newly admitted by the banded
+    C6 rule.
+  evidence: 28.2% of rows duplicate an earlier row (features and label) and 22.6% share features with
+    a differently labelled row; NASA defect data quality issues documented by Shepperd et al. (2013).
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude

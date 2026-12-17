@@ -43,6 +43,8 @@ class ManifestEntry(FrozenConfig):
     expected_test_size: int
     expected_test_minority: int
     family_id: str | None = None
+    data_origin: str | None = Field(default=None,
+                                    description="empirical / artificial / simulated")
     sources: tuple[str, ...]
     task_ids: tuple[int, ...] = ()
     notes: str | None = None
@@ -87,7 +89,9 @@ def _num(v: Any, default: float = 0.0) -> float:
     return float(v) if v is not None and v == v else default
 
 
-def manifest_entries(inventory: pd.DataFrame, test_frac: float) -> list[ManifestEntry]:
+def manifest_entries(
+    inventory: pd.DataFrame, test_frac: float, origins: Any = None
+) -> list[ManifestEntry]:
     """Entries for every ``eligible`` row of a reviewed inventory."""
     rows = inventory[inventory.eligibility == "eligible"].sort_values("data_id")
     entries = []
@@ -116,6 +120,7 @@ def manifest_entries(inventory: pd.DataFrame, test_frac: float) -> list[Manifest
             expected_test_size=round(n * test_frac),
             expected_test_minority=round(minority * test_frac),
             family_id=family if isinstance(family, str) and family else None,
+            data_origin=origins.of(r["dataset_key"]) if origins is not None else None,
             sources=tuple(sorted(str(r["source_labels"]).split(";"))),
             task_ids=tasks,
             notes=r.get("review_decision") if isinstance(r.get("review_decision"), str) else None,

@@ -104,3 +104,16 @@ def test_latest_manifest_is_consistent_with_current_rules_and_review():
         decision = REVIEW.decision(e.dataset_key)
         assert decision is None or decision.decision == "include"
         assert e.family_id == REVIEW.family_of(e.dataset_key)
+
+
+def test_origin_file_is_valid_and_covers_the_latest_manifest():
+    from farel.data.origin import DatasetOrigins
+
+    origins = DatasetOrigins.from_yaml(REPO / "configs" / "datasets" / "dataset_origin.yaml")
+    latest = _manifests()[-1]
+    if all(e.data_origin is None for e in latest.entries):
+        import pytest
+
+        pytest.skip(f"{latest.manifest_id} predates origin classification")
+    for e in latest.entries:
+        assert e.data_origin == origins.of(e.dataset_key) is not None
