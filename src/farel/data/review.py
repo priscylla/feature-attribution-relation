@@ -102,7 +102,10 @@ def apply_review(inventory: pd.DataFrame, review: BenchmarkReview) -> pd.DataFra
             continue
         inv.loc[idx, "review_decision"] = f"{d.decision}: {d.reason}"
         if d.decision == "exclude":
-            reasons = [*_split(r.get("reasons")), f"review_excluded:{'+'.join(d.criteria)}"]
+            tag = f"review_excluded:{'+'.join(d.criteria)}"
+            reasons = _split(r.get("reasons"))
+            if tag not in reasons:  # idempotent: the review may be applied repeatedly
+                reasons.append(tag)
             inv.loc[idx, "reasons"] = ";".join(reasons)
             inv.loc[idx, "eligibility"] = "excluded"
             if not isinstance(r.get("excluded_at_tier"), str) or not r.get("excluded_at_tier"):

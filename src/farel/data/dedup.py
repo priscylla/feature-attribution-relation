@@ -57,7 +57,11 @@ def data_fingerprint(X: pd.DataFrame, y: Sequence[Any] | np.ndarray) -> str:
             df[col] = df[col].astype("float64")
         else:
             df[col] = df[col].astype(str)
-    df["__target__"] = pd.Series(np.asarray(y)).astype(str).to_numpy()
+    df = pd.concat(
+        [df.reset_index(drop=True),
+         pd.DataFrame({"__target__": pd.Series(np.asarray(y)).astype(str).to_numpy()})],
+        axis=1,
+    )
     row_hashes = np.sort(pd.util.hash_pandas_object(df, index=False).to_numpy())
     h = hashlib.sha256()
     h.update(",".join(df.columns).encode())

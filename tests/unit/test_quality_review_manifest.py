@@ -128,7 +128,10 @@ def test_apply_review():
         families=(DatasetFamily(family_id="fam", description="a family",
                                 members=("openml-2", "openml-3")),),
     )
-    out = apply_review(inv, review).set_index("dataset_key", drop=False)
+    once = apply_review(inv, review)
+    twice = apply_review(once, review)
+    pd.testing.assert_frame_equal(once, twice)  # idempotent
+    out = once.set_index("dataset_key", drop=False)
     assert out.loc["openml-1", "eligibility"] == "excluded"
     assert out.loc["openml-1", "reasons"] == "review_excluded:C9"
     assert out.loc["openml-1", "excluded_at_tier"] == "review"
