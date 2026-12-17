@@ -106,3 +106,37 @@ The classification lives in `configs/datasets/dataset_origin.yaml`, is recorded 
 - **Banded C6:** admits 8 more candidates past C6, but none becomes eligible.
   - seven fail other approved criteria with documented reasons (binarised multi-class targets, categorical predictors, multi-label target);
   - kc2 fails the duplicate rule (28.2% duplicate and 22.6% conflicting rows).
+
+## Fourth amendment (2026-12-17): external repositories (step 2) and consolidated benchmark
+
+- **Approved:** benchmark-v3 (OpenML; 20 datasets, 18 independent units) by the project lead. Phishing_Legitimate_full is excluded (C2; ternary rule outcomes are categorical).
+- **Unit counts:** independent units are counted per family. For v3, the 12 empirical datasets form 11 units, the 5 artificial form 4, and the 3 simulated form 3.
+
+**External repositories** are screened with the same criteria (C1–C10, C5 = 500, banded C6) and the same provenance, data-quality and duplicate requirements (`farel.data.external`):
+
+| Repository | Snapshot |
+|---|---|
+| **UCI** | List API (210 datasets with downloadable data); dataset pages cached and parsed. The full variable list comes from the page's embedded metadata, because the HTML table shows only 10 rows. |
+| **PMLB** | Pinned commit `7c1f4bd`: summary table, per-dataset metadata and Git LFS data files. |
+
+Screening rules for external candidates:
+- **Placeholder metadata:** PMLB descriptions such as "None yet…" fail C9 (undocumented provenance).
+- **No declared target:** a UCI dataset that declares no target goes to review only if the target-independent criteria pass.
+- **Same requirements as OpenML:** typing overrides, dataset rules (positive classes, unresolved conventions) and review decisions apply to external keys (`uci-<id>`, `pmlb-<name>`) exactly as to OpenML keys.
+
+**Cross-repository duplicate detection:**
+- **Fingerprints:** content fingerprints that ignore row order, column order and names, label coding and constant columns, computed at two resolutions (6 significant digits / 6 decimals, and 4 / 4). A match at either resolution marks a copy.
+- **Coverage:** fingerprints cover every eligible OpenML dataset and every OpenML candidate whose data was downloaded at tier 3. Candidates excluded on documentation before tier 3 (e.g. Grinsztajn-transformed versions) are matched by name only (documented limitation).
+- **Outcomes:**
+  - a copy of an eligible OpenML dataset is excluded (C9, the OpenML version is kept);
+  - a copy of an excluded OpenML dataset inherits the review;
+  - different versions of included datasets (e.g. all five Polish bankruptcy years, the UCI Taiwanese file with an extra constant column) are excluded under C9 (one version per related group).
+
+**Pipeline:**
+- UCI datasets enter the benchmark through `UCIDatasetSpec` (cached `data.csv` and page, with SHA-256 recorded).
+- Manifest entries carry their source repository.
+- Manifests are `draft` until the project lead approves them (`farel data manifest --final`).
+
+**Families.** `koklu-cvs-morphology` covers Pumpkin Seeds (OpenML), Rice and Raisin (UCI): the same research group, image-processing pipeline and morphological features, so the three are analysed as one cluster.
+
+**Result:** draft consolidated benchmark-v4, see [benchmark-v4-draft.md](../datasets/benchmark-v4-draft.md).
