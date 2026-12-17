@@ -1,4 +1,4 @@
-# Statistical analysis protocol (version 1, 2026-12-17)
+# Statistical analysis protocol (version 1.1, 2026-12-17)
 
 **Status:** structure approved with M4 ([ADR-012](decisions/012-evaluation.md)). The **primary hypotheses, agreement metrics, attribution method set and multiple-testing procedure are not yet fixed**. They will be finalised in M5/M6 **before any attribution-agreement result is examined**. Any later change is recorded here as a dated deviation, with its reason.
 
@@ -23,6 +23,7 @@ The protocol serves RQ1–RQ3. It makes no causal, confidence-as-correctness or 
   - at the labelled checkpoints (primary, minimum validation loss, exact maximum validation ROC-AUC, final), a **stratified bootstrap over duplicate-instance groups** (B = 2,000, percentile 95% intervals).
 
   Identical feature vectors form one group and are resampled together, stratified by the group's label composition.
+- **Duplicate groups with conflicting labels** are resampled whole, with all their instances and labels. This is verified by a test and, on the pilot test partitions, in all 2,000 resamples (spambase contains one such group).
 - **Paired comparisons:** checkpoints or models evaluated on the same instances are compared with **paired resampling**. The same resampled groups are used for both, and are identical for every checkpoint and every run on the same split and evaluation set.
 
 ## 3. Instance-level quantities (RQ3)
@@ -37,9 +38,18 @@ The protocol serves RQ1–RQ3. It makes no causal, confidence-as-correctness or 
 - correctness at each threshold;
 - temperature-scaled p1, confidence and p_true (sensitivity analysis).
 
-**Priority for local analyses:**
-1. **Confidence** (|z| on the logit scale) and the **true-class probability** (via (2y − 1)·z) are the primary local performance quantities.
-2. **Correct-versus-incorrect comparisons** complement them, always stratified by class.
+**Priority for local analyses (final M4 decision, 2026-12-17):**
+1. **Primary:** continuous **prediction confidence** (|z| on the logit scale) and **true-class probability** (via (2y − 1)·z).
+2. **Secondary:** correct-versus-incorrect comparisons and positive-class-probability analyses.
+
+**Pooling and stratification:**
+- **Within each model state**, analyses pool the two classes and **account for the true class** (as a stratification variable or covariate).
+- **Class-stratified analyses** are complementary results.
+- **Class-stratified correct-versus-incorrect comparisons are reported only when both subgroups have at least 30 instances.** Otherwise the comparison is reported as insufficient for that model state, never imputed.
+- **Repeated observations across checkpoints or seeds are never pooled naively.** Estimates are computed per model state and aggregated hierarchically (§1, §7).
+- **Every dataset and model state is retained** for each analysis in which it remains eligible. Ineligibility is decided per analysis by the size rules, never by outcome.
+
+Rationale: at the 500-instance explanation subset, incorrect-by-class cells are mostly below 30 (M4 pilot: 68% of model states have at least one flagged cell). The benchmark, the subset size and the training protocol are unchanged.
 
 **Mathematical dependence between these quantities** (threshold 0.5):
 - *Correctness* is the sign of (2y − 1)·z, i.e. p_true > 0.5 (the boundary z = 0 is classified positive).
@@ -106,3 +116,10 @@ Regimes are defined from **validation information only**:
 - `farel.evaluation` (stage `evaluations`): performance, calibration, instance-level quantities, subgroups, regimes, bootstrap.
 - `farel.analysis.association`: rank associations with status, Fisher-z hierarchical aggregation, family-cluster bootstrap, leave-one-family-out, by-origin estimates.
 - Test-partition quantities are produced only by the `evaluations` stage. Nothing in training, selection, thresholds or configuration reads them, and pilot test results are not used to modify the training protocol.
+
+## Revision history
+
+| Version | Date | Change |
+|---|---|---|
+| 1 | 2026-12-17 | Structure approved with M4 (ADR-012) |
+| 1.1 | 2026-12-17 | Final M4 decisions (ADR-012 amendment): confidence and true-class probability primary in RQ3; correct-vs-incorrect and positive-class-probability analyses secondary; pooled-class analyses within model states accounting for the true class; class-stratified correct-vs-incorrect comparisons only when both subgroups have at least 30 instances; no naive pooling across checkpoints or seeds; eligible datasets and model states retained per analysis; conflicting-label duplicate groups resampled whole. Decided before any attribution agreement was computed. |

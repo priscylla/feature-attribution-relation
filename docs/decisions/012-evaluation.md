@@ -54,3 +54,19 @@
 
 - The DeLong standard error ignores duplicate groups. Duplicate-aware uncertainty comes from the bootstrap at the labelled checkpoints.
 - Temperature scaling and isotonic calibration are not used for any primary result.
+
+## Amendment (2026-12-17): final M4 decisions; M4 closed
+
+Decided by the project lead after the M4 pilot ([docs/pilot/m4-pilot.md](../pilot/m4-pilot.md)), before any attribution agreement was computed:
+- **Unchanged:** benchmark-v6, the explanation-subset size (500) and the training protocol.
+- **RQ3 priorities:**
+  - continuous **prediction confidence** and **true-class probability** are primary;
+  - correct-versus-incorrect comparisons and positive-class-probability analyses are secondary.
+- **Pooling:**
+  - analyses pool the classes **within each model state, accounting for the true class**; class-stratified analyses are complementary;
+  - class-stratified correct-versus-incorrect comparisons are reported **only when both subgroups have at least 30 instances**;
+  - repeated observations across checkpoints or seeds are **never pooled naively**; aggregation is hierarchical;
+  - all datasets and model states are retained for the analyses in which they remain eligible.
+- **Duplicate groups:** the stratified bootstrap keeps entire duplicate groups, including groups with **conflicting labels**. This is covered by a dedicated test and was verified on the pilot test partitions (all 2,000 resamples; spambase has one conflicting-label group; no group spans partitions).
+
+The [analysis protocol](../analysis-protocol.md) is updated to version 1.1. **M4 is closed.**

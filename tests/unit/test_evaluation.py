@@ -196,3 +196,18 @@ def test_hierarchical_aggregation_family_bootstrap_lofo_and_origin():
     assert set(s["by_origin"]) == {"empirical", "artificial", "simulated"}
     assert fisher_mean([0.5, float("nan")]) == pytest.approx(0.5)
     assert math.isnan(fisher_mean([float("nan")]))
+
+
+def test_bootstrap_keeps_conflicting_label_groups_intact():
+    """A duplicate group with conflicting labels is always drawn whole, with both labels."""
+    y = np.array([0, 1, 1, 0, 0, 1, 1, 0])
+    groups = np.array([9, 9, 9, 1, 2, 3, 4, 5])  # group 9: identical features, labels 0/1/1
+    idx = bootstrap_indices(y, groups, 500, np.random.default_rng(3))
+    seen = 0
+    for ix in idx:
+        labels = y[ix][groups[ix] == 9]
+        assert len(labels) % 3 == 0
+        if len(labels):
+            seen += 1
+            assert sorted(labels.tolist()) == sorted([0, 1, 1] * (len(labels) // 3))
+    assert seen > 0  # the mixed stratum (a single group) is drawn in every resample
