@@ -553,10 +553,13 @@ def run_data_checks(
         log(f"tier3: {r['dataset_key']} ({r.get('name')})")
         try:
             X, y_raw, source_types = load(int(r["data_id"]), r.get("target"))
-        except Exception as exc:
-            inv.loc[idx, ["eligibility", "reasons"]] = [
-                "excluded", f"load_failed:{type(exc).__name__}"
-            ]
+        except Exception as exc:  # tooling failure: not evidence about the dataset
+            log(f"tier3 load failed for {r['dataset_key']}: {exc!r}")
+            inv.loc[idx, "review_notes"] = _join(
+                [*[n for n in str(r.get("review_notes") or "").split(";") if n],
+                 f"review_quality:load_failed:{type(exc).__name__}"])
+            inv.loc[idx, "eligibility"] = "pending_review"
+            inv.loc[idx, "checks_completed"] = "tier1;tier2;tier3_failed"
             continue
         try:
             rule = rules.for_dataset(r["dataset_key"])

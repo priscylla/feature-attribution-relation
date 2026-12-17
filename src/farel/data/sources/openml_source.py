@@ -26,6 +26,26 @@ def _as_list(value: object) -> list[str]:
     return [str(v) for v in value]  # type: ignore[union-attr]
 
 
+def _load_sparse_arff(ds, target: str) -> tuple[pd.DataFrame, pd.Series]:
+    """Dense DataFrame from a sparse ARFF file (predictors without row-id/ignore columns)."""
+    import arff
+    import numpy as np
+
+    path = Path(ds.data_file)
+    with path.open("r", encoding="utf-8") as fh:
+        decoded = arff.load(fh, return_type=arff.COO)
+    values, (rows, cols) = decoded["data"][0], decoded["data"][1:]
+    names = [a[0] for a in decoded["attributes"]]
+    dense = np.zeros((int(max(rows) + 1) if len(rows) else 0, len(names)), dtype=object)
+    dense[:, :] = 0
+    dense[np.asarray(rows, dtype=int), np.asarray(cols, dtype=int)] = values
+    frame = pd.DataFrame(dense, columns=names)
+    drop = {target, ds.row_id_attribute, *_as_list(ds.ignore_attribute)}
+    y = frame[target].astype(str)
+    X = frame[[c for c in names if c not in drop]].apply(pd.to_numeric)
+    return X, y
+
+
 @SOURCES.register("openml")
 def load_openml(spec: OpenMLDatasetSpec, cache_dir: Path) -> RawData:
     import openml
@@ -45,11 +65,18 @@ def load_openml(spec: OpenMLDatasetSpec, cache_dir: Path) -> RawData:
         )
     target = targets[0]
 
-    X, y, _, names = ds.get_data(
-        target=target, include_row_id=False, include_ignore_attribute=False
-    )
-    if not isinstance(X, pd.DataFrame):
-        X = pd.DataFrame(X, columns=names)
+    try:
+        X, y, _, names = ds.get_data(
+            target=target, include_row_id=False, include_ignore_attribute=False
+        )
+        if not isinstance(X, pd.DataFrame):
+            X = pd.DataFrame(X, columns=names)
+    except TypeError:
+        if str(ds.format).lower() != "sparse_arff":
+            raise
+        # openml 0.15 cannot parse sparse ARFF into a DataFrame with pandas 3;
+        # parse the cached file with the bundled liac-arff reader instead.
+        X, y = _load_sparse_arff(ds, target)
     y = pd.Series(y, name=target)
     X = X.reset_index(drop=True)
     y = y.reset_index(drop=True)

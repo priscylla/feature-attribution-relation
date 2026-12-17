@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 4
+review_version: 5
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -13,6 +13,12 @@ families:
   - openml-1063
   - openml-1067
   - openml-1068
+- family_id: delve-breiman
+  description: 'Breiman''s artificial benchmark problems distributed with DELVE (ringnorm, twonorm): different
+    generative problems from one generator family.'
+  members:
+  - openml-1496
+  - openml-1507
 decisions:
 - dataset_key: openml-44126
   decision: exclude
@@ -687,6 +693,46 @@ decisions:
   reason: Synthetic stress test with grouped entities and a prescribed group-disjoint protocol.
   evidence: 'Description: ''Synthetic property-listing pair stress test ... 600 invented building/entity
     groups ... Use the group-disjoint split column''.'
+- dataset_key: openml-310
+  decision: exclude
+  criteria:
+  - C10
+  reason: Severe duplicate and conflicting records (thresholds 10% / 1%).
+  evidence: 29.8% of rows duplicate an earlier row (features and label) and 29.8% share features with
+    a differently labelled row.
+- dataset_key: openml-46859
+  decision: exclude
+  criteria:
+  - C10
+  reason: Conflicting records above the 1% threshold.
+  evidence: 3.3% of rows share features with a differently labelled row; 6.3% duplicate rows.
+- dataset_key: openml-46932
+  decision: exclude
+  criteria:
+  - C10
+  reason: Conflicting records above the 1% threshold.
+  evidence: 5.6% of rows share features with a differently labelled row; in addition, MaxDelq2PublicRecLast12M
+    and MaxDelqEver are flagged as integer-coded categories (FICO coding).
+- dataset_key: openml-1496
+  decision: include
+  resolves:
+  - review_quality:possible_sentinel_codes
+  reason: Values 999 and -999 are ordinary points of the continuous distribution in this scaled version.
+  evidence: Values range from -8,778 to 7,627 (Gaussian draws stored scaled); 999 occurs 29 times and
+    -999 24 times, consistent with a continuous distribution.
+- dataset_key: openml-45558
+  decision: include
+  resolves:
+  - review_quality:row_order_dependence
+  reason: Independent pulsar candidates in a class-sorted file.
+  evidence: The file is sorted by class (runs-test z strongly negative); rows are independent records
+    and the stratified random split removes the ordering.
+- dataset_key: openml-46950
+  decision: include
+  resolves:
+  - review_quality:duplicate_rows
+  reason: Duplicate rate below the 10% exclusion threshold.
+  evidence: 1.0% duplicate rows, no conflicting labels.
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude

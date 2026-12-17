@@ -6,7 +6,7 @@
 # - unresolved_conventions: suspected, undocumented conventions -> exclude.
 # Increment rules_version on every change. A dataset's own entry is part of its
 # artifact identity.
-rules_version: 6
+rules_version: 7
 rules:
   - dataset_key: openml-1120   # MagicTelescope
     positive_class:
@@ -72,3 +72,17 @@ rules:
           machine learning challenge", documentation hosted with the CERN open data
           record linked in the OpenML description): variables that are meaningless
           or cannot be computed for an event are set to -999.0.
+  - dataset_key: openml-45577   # Give-Me-Some-Credit
+    unresolved_conventions:
+      - description: >-
+          269 of 150,000 rows hold the values 96 (5 rows) or 98 (264 rows)
+          simultaneously in all three delinquency-count predictors
+          (NumberOfTime30-59DaysPastDueNotWorse, NumberOfTimes90DaysLate,
+          NumberOfTime60-89DaysPastDueNotWorse); no other value above 20 occurs.
+        evidence: >-
+          Counts of 96-98 late payments within two years are implausible and the
+          co-occurrence pattern indicates codes, but the source (Kaggle
+          GiveMeSomeCredit data dictionary) does not document them as missing or
+          special values. Treating them as missing would be an undocumented
+          assumption.
+        action: exclude

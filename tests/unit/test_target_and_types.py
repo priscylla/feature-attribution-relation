@@ -165,3 +165,20 @@ def test_mapping_hash_identifies_mapping():
     c = encode_binary_target(pd.Series(["x", "y", "y"]), positive_class="y")[2]
     assert a["mapping_hash"] == b["mapping_hash"] == label_mapping_hash({"y": 0, "x": 1})
     assert c["mapping_hash"] != a["mapping_hash"]
+
+
+def test_sparse_arff_fallback_densifies(tmp_path):
+    from types import SimpleNamespace
+
+    from farel.data.sources.openml_source import _load_sparse_arff
+
+    path = tmp_path / "d.arff"
+    path.write_text(
+        "@RELATION t\n@ATTRIBUTE a NUMERIC\n@ATTRIBUTE b NUMERIC\n@ATTRIBUTE rid NUMERIC\n"
+        "@ATTRIBUTE class {-1,1}\n@DATA\n{0 1.5,2 7,3 1}\n{1 2,2 8,3 -1}\n{2 9,3 1}\n"
+    )
+    ds = SimpleNamespace(data_file=str(path), row_id_attribute="rid", ignore_attribute=None)
+    X, y = _load_sparse_arff(ds, "class")
+    assert list(X.columns) == ["a", "b"]
+    assert X.to_numpy().tolist() == [[1.5, 0.0], [0.0, 2.0], [0.0, 0.0]]
+    assert y.tolist() == ["1", "-1", "1"]

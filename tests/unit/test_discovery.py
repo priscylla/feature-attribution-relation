@@ -345,6 +345,8 @@ def test_tier3_records_failed_checks_without_aborting(tmp_path):
     def load(data_id, target):
         if data_id == 1:
             return pd.DataFrame({"f1": [1.0]}), pd.Series(["a", "b"]), {"f1": "numeric"}  # broken
+        if data_id == 5:
+            raise OSError("truncated download")
         X = pd.DataFrame({"f1": np.arange(300.0), "f2": np.arange(300.0) % 7})
         return X, pd.Series(np.where(np.arange(300) < 160, "a", "b")), {"f1": "numeric",
                                                                        "f2": "numeric"}
@@ -353,4 +355,6 @@ def test_tier3_records_failed_checks_without_aborting(tmp_path):
                           FeatureOverrides())["inventory"].set_index("dataset_key")
     assert out.loc["openml-1", "eligibility"] == "pending_review"
     assert "review_quality:check_failed" in out.loc["openml-1", "review_notes"]
-    assert out.loc["openml-5", "checks_completed"] == "tier1;tier2;tier3"
+    # a load failure is a tooling problem, not evidence: pending review, not excluded
+    assert out.loc["openml-5", "eligibility"] == "pending_review"
+    assert "review_quality:load_failed:OSError" in out.loc["openml-5", "review_notes"]
