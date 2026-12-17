@@ -27,6 +27,11 @@ criteria:
   min_features: 5                  # C7
   max_features: 500                # C7
   max_missing_rate: 0.2            # C8, after documented missing-value conventions
-  min_minority_instances: 150      # C6: expected test minority >= 30 (20% test)
+  # C6 (third amendment, 2026-12-17): size-banded minority requirements;
+  # expected test minority = minority x test_fraction.
+  minority_requirements:
+    - {min_instances: 500, min_minority: 75, min_test_minority: 15}
+    - {min_instances: 1000, min_minority: 150, min_test_minority: 30}
+  test_fraction: 0.2
 
 feature_overlap_threshold: 0.8

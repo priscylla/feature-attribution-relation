@@ -129,6 +129,15 @@ class PreprocessConfig(FrozenConfig):
 # --------------------------------------------------------------------------- eligibility
 
 
+class MinorityRequirement(FrozenConfig):
+    """C6 for datasets with at least ``min_instances`` rows (the largest applicable band)."""
+
+    min_instances: int = Field(ge=0)
+    min_minority: int = Field(ge=1, description="Minority-class instances in the full dataset")
+    min_test_minority: int = Field(
+        ge=1, description="Expected minority-class instances in the test partition")
+
+
 class EligibilityCriteria(FrozenConfig):
     """Inclusion criteria (ADR-004). Numeric limits are provisional and default to off."""
 
@@ -144,4 +153,36 @@ class EligibilityCriteria(FrozenConfig):
         description="Evaluated after documented missing-value conventions are applied")
     min_minority_instances: int | None = Field(
         default=None, ge=1,
-        description="Minority-class size; 150 gives an expected test minority of 30 (20% test)")
+        description="Single C6 threshold (used by benchmark-v1/v2); superseded by "
+                    "minority_requirements when those are given")
+    minority_requirements: tuple[MinorityRequirement, ...] = Field(
+        default=(), description="Size-banded C6 requirements (ADR-008, third amendment)")
+    test_fraction: float = Field(
+        default=0.2, gt=0, lt=1,
+        description="Test-partition fraction used for the expected test-minority check")
+
+    def minority_requirement(self, n_instances: float | None) -> MinorityRequirement | None:
+        """Applicable C6 requirement for a dataset of ``n_instances`` rows."""
+        if self.minority_requirements:
+            if n_instances is None or n_instances != n_instances:
+                return None
+            bands = [r for r in self.minority_requirements if n_instances >= r.min_instances]
+            return max(bands, key=lambda r: r.min_instances) if bands else None
+        if self.min_minority_instances is not None:
+            return MinorityRequirement(
+                min_instances=0, min_minority=self.min_minority_instances,
+                min_test_minority=max(1, round(self.min_minority_instances * self.test_fraction)))
+        return None
+
+    def minority_reasons(self, n_instances: float | None, minority: float | None) -> list[str]:
+        """C6 exclusion reasons for a dataset (empty list = satisfied or not checkable)."""
+        req = self.minority_requirement(n_instances)
+        if req is None or minority is None or minority != minority:
+            return []
+        reasons = []
+        if minority < req.min_minority:
+            reasons.append(f"too_few_minority_instances:{int(minority)}<{req.min_minority}")
+        expected_test = round(minority * self.test_fraction)
+        if expected_test < req.min_test_minority:
+            reasons.append(f"too_few_test_minority:{expected_test}<{req.min_test_minority}")
+        return reasons

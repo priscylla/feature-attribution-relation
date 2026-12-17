@@ -64,9 +64,8 @@ def tier1_reasons(row: Mapping[str, Any], criteria: EligibilityCriteria) -> list
         reasons.append(f"not_binary_target:{int(n_classes)}_classes")
     reasons += size_reasons(row.get("n_instances"), None, criteria)
     mn = row.get("minority_size")
-    if criteria.min_minority_instances is not None and _isnum(mn) and \
-            row.get("target_is_default", True) and mn < criteria.min_minority_instances:
-        reasons.append(f"too_few_minority_instances:{int(mn)}")
+    if _isnum(mn) and row.get("target_is_default", True):
+        reasons += criteria.minority_reasons(row.get("n_instances"), mn)
     return reasons
 
 

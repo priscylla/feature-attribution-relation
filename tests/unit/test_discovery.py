@@ -316,7 +316,7 @@ def test_tier3_applies_rules_before_missingness_and_keeps_description_flags(tmp_
     r1 = out.loc["openml-1"]
     assert r1.eligibility == "excluded"
     assert "missing_rate_above_max" in r1.reasons
-    assert "too_few_minority_instances:120" in r1.reasons
+    assert "too_few_minority_instances:120<150" in r1.reasons
     assert r1.missing_rate_effective == pytest.approx(151 / 800)
     r5 = out.loc["openml-5"]
     assert "review_provenance:temporal" in r5.review_notes

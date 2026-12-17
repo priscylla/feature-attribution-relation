@@ -382,8 +382,7 @@ def screen_external(
             t3_ex.append(f"not_binary_target:{k}_classes")
         counts = y_raw.astype(str).value_counts()
         minority = int(counts.min()) if len(counts) else 0
-        if criteria.min_minority_instances and minority < criteria.min_minority_instances:
-            t3_ex.append(f"too_few_minority_instances:{minority}")
+        t3_ex += criteria.minority_reasons(len(X), minority)
         missing = float(X.isna().to_numpy().mean()) if X.size else 0.0
         if criteria.max_missing_rate is not None and missing > criteria.max_missing_rate:
             t3_ex.append(f"missing_rate_above_max:{missing:.3f}")

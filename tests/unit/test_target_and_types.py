@@ -182,3 +182,25 @@ def test_sparse_arff_fallback_densifies(tmp_path):
     assert list(X.columns) == ["a", "b"]
     assert X.to_numpy().tolist() == [[1.5, 0.0], [0.0, 2.0], [0.0, 0.0]]
     assert y.tolist() == ["1", "-1", "1"]
+
+
+def test_size_banded_minority_requirements():
+    from farel.data.specs import EligibilityCriteria, MinorityRequirement
+
+    c = EligibilityCriteria(minority_requirements=(
+        MinorityRequirement(min_instances=500, min_minority=75, min_test_minority=15),
+        MinorityRequirement(min_instances=1000, min_minority=150, min_test_minority=30),
+    ))
+    assert c.minority_requirement(700).min_minority == 75
+    assert c.minority_requirement(1000).min_minority == 150
+    assert c.minority_requirement(400) is None          # below every band: C5 decides
+    assert c.minority_reasons(700, 80) == []
+    assert c.minority_reasons(700, 70) == ["too_few_minority_instances:70<75",
+                                           "too_few_test_minority:14<15"]
+    assert c.minority_reasons(5000, 149) == ["too_few_minority_instances:149<150",
+                                             "too_few_test_minority:30<30"][:1]
+    assert c.minority_reasons(5000, 147) == ["too_few_minority_instances:147<150",
+                                             "too_few_test_minority:29<30"]
+    # legacy single threshold (benchmark-v1/v2) still works
+    legacy = EligibilityCriteria(min_minority_instances=150)
+    assert legacy.minority_reasons(5000, 140)[0] == "too_few_minority_instances:140<150"

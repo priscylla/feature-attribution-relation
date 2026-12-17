@@ -23,10 +23,14 @@ def test_manifest_v1_is_provisional_and_uses_approved_settings():
     assert MANIFEST.manifest_id == "benchmark-v1" and MANIFEST.status == "provisional"
     discovery = load_config(REPO / "configs" / "datasets" / "discovery.yaml", DiscoveryConfig)
     criteria = discovery.criteria
-    # v1 was selected with n >= 1,000; C5 was later lowered to 500 (ADR-008, 2nd amendment).
+    # v1 was selected with n >= 1,000 and a single minority threshold of 150; C5 and C6 were
+    # later amended (ADR-008, 2nd and 3rd amendments). All other criteria are unchanged.
     assert MANIFEST.criteria.min_instances == 1000
-    same_c5 = {"min_instances": criteria.min_instances}
-    assert MANIFEST.criteria.model_copy(update=same_c5) == criteria
+    assert MANIFEST.criteria.min_minority_instances == 150
+    amended = ("min_instances", "min_minority_instances", "minority_requirements", "test_fraction")
+    unchanged = {k: v for k, v in criteria.model_dump().items() if k not in amended}
+    v1_rest = {k: v for k, v in MANIFEST.criteria.model_dump().items() if k not in amended}
+    assert v1_rest == unchanged
     assert (MANIFEST.split.train_frac, MANIFEST.split.val_frac, MANIFEST.split.test_frac) == (
         0.6, 0.2, 0.2)
     assert MANIFEST.split.max_train_instances == 100_000
@@ -44,7 +48,7 @@ def test_entries_respect_criteria_rules_and_review():
     for e in MANIFEST.entries:
         assert e.n_instances >= c.min_instances
         assert c.min_features <= e.n_features <= c.max_features
-        assert e.minority_count >= c.min_minority_instances
+        assert c.minority_reasons(e.n_instances, e.minority_count) == []
         assert e.missing_rate_effective <= c.max_missing_rate
         rule = RULES.for_dataset(e.dataset_key)
         assert rule is None or not rule.excluded
@@ -94,7 +98,7 @@ def test_latest_manifest_is_consistent_with_current_rules_and_review():
     c = latest.criteria
     for e in latest.entries:
         assert e.n_instances >= c.min_instances and c.min_features <= e.n_features <= c.max_features
-        assert e.minority_count >= c.min_minority_instances
+        assert c.minority_reasons(e.n_instances, e.minority_count) == []
         rule = RULES.for_dataset(e.dataset_key)
         assert rule is None or not rule.excluded
         decision = REVIEW.decision(e.dataset_key)
