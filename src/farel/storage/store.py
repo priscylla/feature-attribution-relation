@@ -46,6 +46,7 @@ _TRACKED_PACKAGES = (
     "scipy",
     "openml",
     "torch",
+    "safetensors",
     "captum",
     "shap",
     "lime",

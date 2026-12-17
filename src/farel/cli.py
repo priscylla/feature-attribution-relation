@@ -6,6 +6,9 @@
     farel data manifest   --inventory DIR --out FILE --id ID [--external CSV] [--final]
     farel data snapshot   --inventory DIR [--external CSV] --prefix PATH [--manifest FILE]
     farel data verify     --manifest FILE [--out CSV]
+    farel train           --config configs/pilot/m3.yaml
+    farel runs report     --config FILE --out DIR
+    farel runs check-repro --config FILE [--sample K]
     farel store verify    [--store artifacts] [--stage STAGE ...]
 """
 
@@ -240,6 +243,69 @@ def _cmd_data_verify(args: argparse.Namespace) -> int:
     return 1 if (len(bad) or missing or len(c11)) else 0
 
 
+def _experiment_inputs(args: argparse.Namespace):
+    from farel.data.feature_types import FeatureOverrides
+    from farel.data.rules import DatasetRules
+    from farel.models.experiment import load_experiment
+    from farel.storage import ArtifactStore
+
+    return (load_experiment(args.config), ArtifactStore(args.store), Path(args.cache),
+            FeatureOverrides.from_yaml(args.overrides), DatasetRules.from_yaml(args.rules))
+
+
+def _cmd_train(args: argparse.Namespace) -> int:
+    from farel.models.experiment import run_experiment
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    runs = run_experiment(cfg, store, cache, overrides, rules, progress=print)
+    print(runs.to_string(index=False))
+    return 0
+
+
+def _cmd_runs_report(args: argparse.Namespace) -> int:
+    import pandas as pd
+
+    from farel.models.experiment import planned_runs
+    from farel.models.report import learning_curves, run_summary
+    from farel.models.training import RUN_STAGE
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    runs, _ = planned_runs(cfg, store, cache, overrides, rules)  # never trains
+    missing = [r for r in runs.run_id if not store.is_complete(RUN_STAGE, r)]
+    if missing:
+        print(f"{len(missing)} runs not trained yet (run `farel train` first): {missing[:5]}")
+        return 1
+    summary = pd.DataFrame([run_summary(store, r) for r in runs.run_id])
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    summary.to_csv(out / "run_summary.csv", index=False)
+    learning_curves(store, list(runs.run_id)).to_csv(out / "learning_curves.csv", index=False)
+    cols = ["dataset_key", "model", "seed", "final_epochs", "train_loss_final",
+            "train_loss_rel_drop_half_to_final", "selected_step", "selected_epochs",
+            "val_roc_auc_selected", "val_roc_auc_final", "runtime_s", "artifact_mb"]
+    print(summary[cols].to_string(index=False))
+    print(f"Report written to {out}")
+    return 0
+
+
+def _cmd_runs_check_repro(args: argparse.Namespace) -> int:
+    import tempfile
+
+    from farel.models.experiment import check_reproducibility
+    from farel.storage import ArtifactStore
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    with tempfile.TemporaryDirectory(dir=args.tmp) as tmp:
+        result = check_reproducibility(cfg, store, ArtifactStore(Path(tmp) / "artifacts"), cache,
+                                       overrides, rules, sample=args.sample, progress=print)
+    print(result.to_string(index=False))
+    if args.out:
+        result.to_csv(args.out, index=False)
+    bad = int((result.status != "identical").sum())
+    print(f"{len(result)} runs retrained: {len(result) - bad} identical, {bad} not identical")
+    return 1 if bad else 0
+
+
 def _cmd_store_verify(args: argparse.Namespace) -> int:
     from farel.storage import ArtifactStore
 
@@ -328,6 +394,29 @@ def main(argv: list[str] | None = None) -> int:
     ver.add_argument("--overrides", default=str(DEFAULT_OVERRIDES))
     ver.add_argument("--rules", default=str(DEFAULT_RULES))
     ver.set_defaults(func=_cmd_data_verify)
+
+    def _exp_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--config", required=True, help="experiment YAML (ExperimentConfig)")
+        p.add_argument("--store", default=str(DEFAULT_STORE))
+        p.add_argument("--cache", default=str(DEFAULT_CACHE))
+        p.add_argument("--overrides", default=str(DEFAULT_OVERRIDES))
+        p.add_argument("--rules", default=str(DEFAULT_RULES))
+
+    train = sub.add_parser("train", help="train every (dataset, model, seed) of an experiment")
+    _exp_args(train)
+    train.set_defaults(func=_cmd_train)
+
+    runs = sub.add_parser("runs").add_subparsers(dest="command", required=True)
+    rep = runs.add_parser("report", help="convergence, selection and cost summary (train/val)")
+    _exp_args(rep)
+    rep.add_argument("--out", required=True)
+    rep.set_defaults(func=_cmd_runs_report)
+    repro = runs.add_parser("check-repro", help="retrain in a scratch store; compare all files")
+    _exp_args(repro)
+    repro.add_argument("--sample", type=int, default=None, help="first K runs only")
+    repro.add_argument("--tmp", default=None, help="directory for the scratch store")
+    repro.add_argument("--out", default=None, help="CSV of the comparison")
+    repro.set_defaults(func=_cmd_runs_check_repro)
 
     store = sub.add_parser("store").add_subparsers(dest="command", required=True)
     verify = store.add_parser("verify", help="recompute SHA-256 of every artifact file")

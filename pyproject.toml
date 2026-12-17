@@ -13,6 +13,8 @@ dependencies = [
     "scikit-learn>=1.5",
     "scipy>=1.13",
     "openml>=0.15",
+    "torch>=2.16.0",
+    "safetensors>=0.8.0",
 ]
 
 [dependency-groups]

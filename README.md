@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1, milestones M0–M2 complete (approved).** The final, frozen benchmark is benchmark-v6: 19 datasets, 15 independent dataset-family units ([docs/datasets/benchmark-v6.md](docs/datasets/benchmark-v6.md), manifest `configs/benchmark/benchmark-v6.yaml`). Models, attributions and agreement metrics come in M3–M6; M3 awaits approval of its decisions.
+Status: **Phase 1, milestones M0–M2 complete (approved).** The final, frozen benchmark is benchmark-v6: 19 datasets, 15 independent dataset-family units ([docs/datasets/benchmark-v6.md](docs/datasets/benchmark-v6.md), manifest `configs/benchmark/benchmark-v6.yaml`). M3 (models, training, checkpoints, prediction records; [ADR-011](docs/decisions/011-models-training-and-records.md)) is implemented; attributions and agreement metrics come in M5–M6.
 
 ## Setup
 
@@ -34,6 +34,11 @@ uv run farel data snapshot --inventory <dir> --external <csv> --prefix docs/data
 uv run farel data verify --manifest configs/benchmark/benchmark-v6.yaml   # integrity, positive classes, C11
 uv run farel store verify
 
+# M3: train an experiment (dataset x model x seed), summarise it, check bitwise reproducibility
+uv run farel train --config configs/pilot/m3.yaml
+uv run farel runs report --config configs/pilot/m3.yaml --out reports/generated/m3-pilot
+uv run farel runs check-repro --config configs/pilot/m3.yaml
+
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
 
@@ -48,8 +53,10 @@ src/farel/
   storage/       artifact store (atomic writes, markers), parquet/json IO
   data/          sources (OpenML, synthetic), feature typing, eligibility, discovery,
                  dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
+  models/        architectures, checkpoint schedules, training runs, stable probabilities,
+                 metrics and selection, experiment driver, run reports (M3)
 configs/         benchmark/ (benchmark manifest), datasets/ (discovery pool, TabZilla list, feature
-                 overrides, dataset rules, reviewed decisions), pilot/, smoke/
+                 overrides, dataset rules, reviewed decisions), pilot/ (data, M3 pilot), probe/, smoke/
 docs/            research-plan.md, decisions/ (ADRs), datasets/ (inventory snapshots and reviews)
 tests/           unit/, property/, integration/
 ```

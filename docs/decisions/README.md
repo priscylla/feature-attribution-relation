@@ -14,6 +14,7 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [008](008-benchmark-selection.md) | Benchmark selection (criteria C1–C10), amendments (expansion, C5 ≥ 500, banded C6, data origin, external repositories, benchmark-v5, freeze, numerical criterion C11 and final benchmark-v6) | Accepted |
 | [009](009-cache-invalidation-and-integrity.md) | Cache invalidation via stage implementation versions; artifact integrity | Accepted |
 | [010](010-attribution-libraries-and-target.md) | Attribution libraries, unified interface, primary target (positive-class logit) | Accepted (method configuration pending) |
+| [011](011-models-training-and-records.md) | Models, training, checkpoints and prediction records (M3) | Accepted (step budget provisional) |
 
 ## Template
 

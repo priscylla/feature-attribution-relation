@@ -1,0 +1,20 @@
+# M3 pilot validation (ADR-011; M3 proposal revision 3, D10), approved by the project lead.
+# Pilot datasets: MagicTelescope, spambase, qsar-biodeg (configs/pilot/data.yaml).
+# Defaults are the approved decisions D1-D9; the 10,000-step budget is provisional
+# until the pilot and the engineering probe have been reviewed.
+name: m3-pilot
+data_config: configs/pilot/data.yaml
+models:
+  - kind: logistic            # linear reference; analysed separately from the MLP
+  - kind: mlp
+    hidden: [128, 128]
+training:
+  optimizer: {kind: adamw, lr: 1.0e-3, weight_decay: 1.0e-4, betas: [0.9, 0.999], eps: 1.0e-8}
+  batch_size: 256             # effective: min(256, n_train)
+  max_steps: 10000            # provisional
+  checkpoints: {kind: log, n_points: 30}   # step 0 + 29 log-spaced steps
+  dtype: float32
+  num_threads: 1
+seeds: [0, 1, 2]
+# Independent of the training schedule; consumed in M5 (not used in M3).
+attribution_checkpoints: {kind: all}
