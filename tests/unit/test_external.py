@@ -57,6 +57,18 @@ def test_content_fingerprint_ignores_names_order_coding_and_precision():
     assert content_fingerprint(X3, y) != content_fingerprint(X, y)
 
 
+def test_coarse_fingerprint_absorbs_fixed_decimal_storage():
+    from farel.data.external import content_fingerprints
+
+    X = pd.DataFrame({"a": [0.0009737, 0.0007929, 12.345678], "b": [1.0, 2.0, 3.0]})
+    stored = pd.DataFrame({"a": [0.000974, 0.000793, 12.345678], "b": [1.0, 2.0, 3.0]})
+    fine_x, coarse_x = content_fingerprints(X, [0, 1, 0])
+    fine_s, coarse_s = content_fingerprints(stored, [0, 1, 0])
+    assert fine_x == fine_s and coarse_x == coarse_s   # 6 decimals already reconcile these
+    other = stored.assign(a=[0.0009737, 0.0007929, 99.0])
+    assert content_fingerprints(other, [0, 1, 0])[1] != coarse_x
+
+
 def _catalogue_row(**kw):
     base = {"source": "uci", "source_id": "1", "name": "Some Data", "n_instances": 800,
             "n_features": 6, "n_targets": 1, "target": "class", "target_type": "Binary",

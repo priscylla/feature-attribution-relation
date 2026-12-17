@@ -254,15 +254,15 @@ def _source_type(src: str, declared: str | None) -> str:
 # --------------------------------------------------------------------------- overlap
 
 
-def content_fingerprint(X: pd.DataFrame, y: Any) -> str:
+def content_fingerprint(X: pd.DataFrame, y: Any, digits: int = 6, decimals: int | None = 6) -> str:
     """Fingerprint independent of row order, column order, column names and label coding.
 
     Numeric columns are compared at 6 significant digits; labels are mapped to
     their frequency rank (ties by sorted label), so 'g'/'h' and 0/1 codings of
     the same data match.
     """
-    cols = [_round_significant(pd.to_numeric(X[c], errors="coerce").to_numpy(dtype=np.float64))
-            for c in X.columns]
+    cols = [_round_significant(pd.to_numeric(X[c], errors="coerce").to_numpy(dtype=np.float64),
+                               digits, decimals) for c in X.columns]
     labels = pd.Series(np.asarray(y)).astype(str)
     counts = labels.value_counts()
     order = sorted(counts.index, key=lambda lab: (-counts[lab], lab))
@@ -275,14 +275,25 @@ def content_fingerprint(X: pd.DataFrame, y: Any) -> str:
     return hashlib.sha256("".join(rows).encode()).hexdigest()[:16]
 
 
-def _round_significant(v: np.ndarray, digits: int = 6) -> np.ndarray:
-    """Round to ``digits`` significant digits (vectorised); NaN mapped to +inf."""
+def _round_significant(v: np.ndarray, digits: int = 6, decimals: int | None = None) -> np.ndarray:
+    """Round to ``digits`` significant digits, then (optionally) to ``decimals`` decimal
+    places (repositories store small values with fixed decimals); NaN mapped to +inf."""
     out = np.full(v.shape, np.inf)
     ok = np.isfinite(v) & (v != 0)
     out[v == 0] = 0.0
     scale = 10.0 ** (digits - 1 - np.floor(np.log10(np.abs(v[ok]))))
     out[ok] = np.round(v[ok] * scale) / scale
+    if decimals is not None:
+        out[ok] = np.round(out[ok], decimals) + 0.0  # + 0.0 turns -0.0 into 0.0
     return out
+
+
+def content_fingerprints(X: pd.DataFrame, y: Any) -> tuple[str, str]:
+    """(fine, coarse) fingerprints: 6 significant digits / 6 decimals and 4 / 4.
+
+    Two datasets are treated as copies when either fingerprint matches; the coarse
+    one absorbs differences in stored precision between repositories."""
+    return content_fingerprint(X, y, 6, 6), content_fingerprint(X, y, 4, 4)
 
 
 @dataclass(frozen=True)
@@ -362,8 +373,9 @@ def screen_external(
 
     log = progress or (lambda _m: None)
     by_fp: dict[str, list[str]] = {}
-    for key, fp in openml_fingerprints.items():
-        by_fp.setdefault(fp, []).append(key)
+    for key, fps in openml_fingerprints.items():
+        for fp in ([fps] if isinstance(fps, str) else fps):
+            by_fp.setdefault(fp, []).append(key)
     rows = []
     for r in catalogue.to_dict("records"):
         key = f"{r['source']}-{r['source_id']}"
@@ -409,8 +421,9 @@ def screen_external(
             t3_ex.append(f"missing_rate_above_max:{missing:.3f}")
         q = data_quality(X, y_raw)
         review = flags + t3_review + quality_flags(q, thresholds)
-        fp = content_fingerprint(X, y_raw) if summary.n_features else ""
-        copies = sorted(by_fp.get(fp, []))
+        fps = content_fingerprints(X, y_raw) if summary.n_features else ("", "")
+        fp = fps[0]
+        copies = sorted({k for f in fps for k in by_fp.get(f, [])})
         out.update({
             "n_instances": len(X), "n_features": X.shape[1], "minority_count": minority,
             "missing_rate_effective": missing, "content_fingerprint": fp,
