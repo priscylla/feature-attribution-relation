@@ -87,4 +87,4 @@ Scope effects on the plan: no faithfulness stage and no meta-feature module. M5 
 
 **Benchmark (final, frozen):** criteria C1–C10 approved (ADR-008), with C5 lowered to n ≥ 500 and C6 size-banded (amendments). **benchmark-v5** was approved on 2026-12-17 as the final benchmark: 22 datasets (20 OpenML + 2 UCI; PMLB screened, none eligible), forming 18 independent dataset-family units (14 empirical datasets = 11 units, 5 artificial = 4, 3 simulated = 3). See [datasets/benchmark-v5.md](datasets/benchmark-v5.md). benchmark-v1 to v4 are superseded and kept for the selection history. Experiments read `configs/benchmark/benchmark-v5.yaml`.
 
-**M3 proposal:** [proposals/m3-models-and-training.md](proposals/m3-models-and-training.md) (awaiting approval; not implemented).
+**M3 proposal:** [proposals/m3-models-and-training.md](proposals/m3-models-and-training.md), revision 2, revised for benchmark-v5 (awaiting approval; not implemented). It adds a preprocessing prerequisite (P0): extreme standardised values in three datasets.
