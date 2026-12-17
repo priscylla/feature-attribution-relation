@@ -1,0 +1,110 @@
+"""External catalogues (UCI, PMLB): parsing, overlap fingerprints and screening."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+
+from farel.data.external import (
+    content_fingerprint,
+    normalise_name,
+    parse_uci_page,
+    screen_external,
+)
+from farel.data.quality import QualityThresholds
+from farel.data.specs import EligibilityCriteria, FeatureTypingConfig
+
+PAGE = """
+<p><span class="x">Data were extracted from images of genuine and forged banknotes.</span></p>
+<div><h1 class="t">Dataset Characteristics</h1> <p class="text-md">Multivariate</p></div>
+<div><h1 class="t">Associated Tasks</h1> <p class="text-md">Classification</p></div>
+<div><h1 class="t">Feature Type</h1> <p class="text-md">Real</p></div>
+<div><h1 class="t"># Instances</h1> <p class="text-md">1,372</p></div>
+<div><h1 class="t"># Features</h1> <p class="text-md">4</p></div>
+<p class="text-md font-semibold">Additional Information</p>  <div>   <p class="w">Wavelet
+features extracted from images.</p></div>
+<table class="tbl"><thead><tr><th>Variable Name</th><th>Role</th><th>Type</th></tr></thead>
+<tbody><tr><td>variance</td><td>Feature</td><td>Continuous</td><td></td><td></td><td>no</td></tr>
+<tr><td>class</td><td>Target</td><td>Integer</td><td></td><td></td><td>no</td></tr></tbody></table>
+"""
+
+
+def test_parse_uci_page():
+    f = parse_uci_page(PAGE)
+    assert f["Associated Tasks"] == "Classification" and f["# Instances"] == "1,372"
+    assert f["variables"] == [
+        {"name": "variance", "role": "Feature", "type": "Continuous", "missing": "no"},
+        {"name": "class", "role": "Target", "type": "Integer", "missing": "no"},
+    ]
+    assert f["abstract"].startswith("Data were extracted")
+    assert "Wavelet features" in f["info"]["Additional Information"]
+
+
+def test_content_fingerprint_ignores_names_order_coding_and_precision():
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"a": rng.normal(size=50), "b": rng.integers(0, 9, 50).astype(float)})
+    y = np.where(rng.random(50) < 0.3, "pos", "neg")
+    perm = rng.permutation(50)
+    X2 = X.iloc[perm][["b", "a"]].reset_index(drop=True)
+    X2.columns = ["V1", "V2"]
+    X2["V2"] = X2["V2"].astype(np.float32)
+    y2 = np.where(y[perm] == "pos", 1, 0)
+    assert content_fingerprint(X, y) == content_fingerprint(X2, y2)
+    X3 = X.copy()
+    X3.loc[0, "a"] += 0.5
+    assert content_fingerprint(X3, y) != content_fingerprint(X, y)
+
+
+def _catalogue_row(**kw):
+    base = {"source": "uci", "source_id": "1", "name": "Some Data", "n_instances": 800,
+            "n_features": 6, "n_targets": 1, "target": "class", "target_type": "Binary",
+            "tasks": "Classification", "documented": True, "page_error": False,
+            "description": "Measurements of a documented physical process collected by the "
+                           "donors in a controlled study; see the introductory paper for details.",
+            "feature_types": json.dumps({f"f{i}": "Continuous" for i in range(6)}),
+            "id_columns": "[]", "provenance_url": "u", "data_url": "d"}
+    return {**base, **kw}
+
+
+def test_screen_external_catalogue_and_data_tiers_and_overlap():
+    rng = np.random.default_rng(1)
+    X = pd.DataFrame({f"f{i}": rng.normal(size=800) for i in range(6)})
+    y = pd.Series(np.where(np.arange(800) % 3 == 0, "a", "b"))
+    copy_fp = content_fingerprint(X, y)
+    catalogue = pd.DataFrame([
+        _catalogue_row(source_id="1", name="Copy Of Something"),
+        _catalogue_row(source_id="2", name="New Data"),
+        _catalogue_row(source_id="3", feature_types=json.dumps({"c": "Categorical", **{
+            f"f{i}": "Continuous" for i in range(5)}})),
+        _catalogue_row(source_id="4", n_instances=300),
+        _catalogue_row(source="pmlb", source_id="x", documented=False, tasks=None,
+                       n_targets=None, target_type=None),
+        _catalogue_row(source_id="6", name="Breaks"),
+    ])
+
+    def load(r):
+        if r["source_id"] == "1":
+            return X, y, {c: "numeric" for c in X.columns}
+        if r["source_id"] == "6":
+            raise OSError("network")
+        Xn = X + 1.0
+        return Xn, y, {c: "numeric" for c in Xn.columns}
+
+    out = screen_external(
+        catalogue, EligibilityCriteria(min_instances=500, min_features=5, max_features=500,
+                                       min_minority_instances=150),
+        load, openml_names={normalise_name("New Data"): ["openml-9"]},
+        openml_fingerprints={"openml-7": copy_fp}, openml_status={"openml-7": "eligible"},
+        typing_config=FeatureTypingConfig(), thresholds=QualityThresholds(),
+    ).set_index("external_key")
+    assert out.loc["uci-1", "eligibility"] == "excluded"
+    assert "copy_of_eligible_openml_dataset:openml-7" in out.loc["uci-1", "reasons"]
+    assert out.loc["uci-2", "eligibility"] == "pending_review"   # same name, other content
+    assert "same_name_as_openml_different_content:openml-9" in out.loc["uci-2", "review_notes"]
+    assert out.loc["uci-3", "reasons"] == "categorical_predictors:1"
+    assert out.loc["uci-4", "reasons"].startswith("too_few_instances")
+    assert "insufficient_provenance_documentation" in out.loc["pmlb-x", "reasons"]
+    assert out.loc["uci-6", "eligibility"] == "pending_review"
+    assert "load_failed:OSError" in out.loc["uci-6", "review_notes"]

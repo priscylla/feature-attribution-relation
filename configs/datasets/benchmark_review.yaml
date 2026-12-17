@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 6
+review_version: 7
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -758,6 +758,44 @@ decisions:
     ''Although the game theoretic value (expressed in the score difference between two teams) constitutes
     a regression problem ... we viewed this as a classification problem''. (The OpenML Parquet download
     was truncated at 16 MiB twice; the decision rests on the documentation, not on the data.)'
+- dataset_key: openml-15
+  decision: exclude
+  criteria:
+  - C10
+  reason: Duplicate records above the 10% threshold.
+  evidence: 33.8% of rows duplicate an earlier row (features and label).
+- dataset_key: openml-48204
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: TabClustPFN benchmark copy of breast-w with the same duplicate structure.
+  evidence: Same 699 rows and 9 cytology features as openml-15; 33.8% duplicate rows.
+- dataset_key: openml-46921
+  decision: exclude
+  criteria:
+  - C4
+  - C9
+  reason: Re-upload of the Pima Indians diabetes data (openml-37), which has an unresolved missing-value
+    convention (dataset rule for openml-37).
+  evidence: Content fingerprint identical to openml-37 (names, order and label coding ignored); same implausible
+    zero counts (plas 5, pres 35, skin 227, insu 374, mass 11).
+- dataset_key: openml-48196
+  decision: exclude
+  criteria:
+  - C4
+  - C9
+  reason: Max-scaled TabClustPFN copy of the Pima Indians diabetes data (unresolved missing-value convention
+    of openml-37).
+  evidence: Same 768 rows and identical per-feature zero counts as openml-37 (111, 5, 35, 227, 374, 11);
+    values rescaled to [0, 1].
+- dataset_key: openml-1510
+  decision: include
+  resolves:
+  - review_quality:row_order_dependence
+  reason: Independent patient records stored in file order; mild ordering only.
+  evidence: Runs-test z = -4.8 and median feature lag-1 autocorrelation 0.11; the stratified random split
+    removes the ordering.
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude
