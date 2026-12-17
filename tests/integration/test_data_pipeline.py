@@ -81,7 +81,8 @@ def test_build_data_end_to_end(tmp_path: Path, fake_openml):
 
     # eval-set diagnostics recorded in the marker
     marker = store.marker(STAGE_EVAL, manifest.eval_set_id.iloc[0])
-    assert {"minority_insufficient", "subset_class_counts"} <= set(marker["summary"])
+    assert {"test_minority_insufficient", "subset_minority_insufficient", "test_minority_count",
+            "subset_minority_count", "subset_class_counts"} <= set(marker["summary"])
 
 
 def test_rerun_hits_cache_and_rebuild_is_byte_identical(tmp_path: Path, fake_openml):
@@ -240,3 +241,55 @@ def test_nested_eval_subsets_via_loader(tmp_path: Path, fake_openml):
     other = DataBuildConfig(datasets=big.datasets, eval_subset=EvalSubsetConfig(max_size=250))
     row250 = build_data(other, store, tmp_path).iloc[0]
     np.testing.assert_array_equal(load_eval_set(store, row250.eval_set_id), mid)
+
+
+def test_training_cap_unused_rows_not_prepared(tmp_path: Path, fake_openml):
+    store = ArtifactStore(tmp_path / "a")
+    cfg = DataBuildConfig(datasets=(SYN,), splits=(SplitConfig(seed=0, max_train_instances=500),))
+    row = build_data(cfg, store, tmp_path).iloc[0]
+    split = load_split(store, row.split_id)
+    prepared = load_prepared(store, row.prepared_id)
+    assert (split.partition == "unused").sum() == 1800 - 500
+    assert set(prepared.partition) == {"train", "val", "test"}
+    assert (prepared.partition == "train").sum() == 500
+    summary = store.marker(STAGE_PREPARED, row.prepared_id)["summary"]
+    assert summary["n_unused_rows"] == 1300
+    assert summary["n_input_features"] == summary["n_effective_features"] == 8
+
+
+def test_stage_version_bump_changes_only_downstream_ids(tmp_path: Path, monkeypatch, fake_openml):
+    from farel.data import pipeline
+
+    store = ArtifactStore(tmp_path / "a")
+    cfg = DataBuildConfig(datasets=(SYN,))
+    before = build_data(cfg, store, tmp_path).iloc[0]
+    monkeypatch.setitem(pipeline.STAGE_VERSIONS, "splits", 99)
+    after = build_data(cfg, store, tmp_path).iloc[0]
+    assert after.dataset_id == before.dataset_id
+    assert after.split_id != before.split_id
+    assert after.prepared_id != before.prepared_id and after.eval_set_id != before.eval_set_id
+
+
+def test_dataset_metadata_records_missingness_and_nonfinite(tmp_path: Path, monkeypatch):
+    from tests.conftest import make_fake_openml_raw
+
+    from farel.data.rules import DatasetRule, DatasetRules, SentinelRule
+    from farel.data.sources.base import SOURCES
+    from farel.storage import read_json
+
+    def loader(spec, cache_dir):
+        raw = make_fake_openml_raw(spec.data_id)
+        raw.X.loc[[0, 1], "a"] = np.inf
+        raw.X.loc[[2, 3, 4], "count"] = -1.0
+        return raw
+
+    monkeypatch.setitem(SOURCES._items, "openml", loader)
+    rules = DatasetRules(rules_version=1, rules=(DatasetRule(
+        dataset_key="openml-7", missing_value_sentinels=(SentinelRule(
+            features=("count",), values=(-1.0,), source="codebook"),)),))
+    store = ArtifactStore(tmp_path / "a")
+    ds_id = materialize_dataset(OpenMLDatasetSpec(data_id=7), store, tmp_path, rules=rules)
+    meta = read_json(store.path(STAGE_DATASETS, ds_id) / "metadata.json")
+    assert meta["nonfinite_by_feature"] == {"a": 2}
+    assert meta["missing_by_feature"]["count"] == 3
+    assert meta["missing_rate"] > meta["missing_rate_raw"]

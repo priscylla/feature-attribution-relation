@@ -69,7 +69,8 @@ def test_eval_subset_proportional_and_within_test():
     assert len(ids) == 500 and set(ids) <= test_ids
     assert np.all(np.diff(ids) > 0)
     assert diag["subset_class_counts"] == {"0": 450, "1": 50}
-    assert not diag["used_full_test"] and not diag["minority_insufficient"]
+    assert not diag["used_full_test"] and not diag["subset_minority_insufficient"]
+    assert diag["test_minority_count"] == 200 and diag["subset_minority_count"] == 50
 
 
 def test_eval_subset_uses_full_test_when_small():
@@ -82,7 +83,8 @@ def test_eval_subset_uses_full_test_when_small():
 def test_eval_subset_minority_flag():
     split = _split(10_000, 0.02)
     _, diag = select_eval_subset(split, EvalSubsetConfig(max_size=500, min_minority=30), "s")
-    assert diag["minority_count"] == 10 and diag["minority_insufficient"]
+    assert diag["subset_minority_count"] == 10 and diag["subset_minority_insufficient"]
+    assert diag["test_minority_count"] == 40 and not diag["test_minority_insufficient"]
 
 
 def test_eval_subset_deterministic_and_seed_sensitive():
@@ -177,3 +179,45 @@ def test_eval_subsets_are_nested_prefixes_and_proportional():
         assert previous <= set(ids) and len(ids) == n
         assert diag["selection"] == "stratified_order_prefix"
         previous = set(ids)
+
+
+def test_numeric_pipeline_nonfinite_as_missing_and_error():
+    from farel.data.specs import PreprocessConfig
+
+    train = pd.DataFrame({"a": [1.0, np.inf, 3.0, 5.0], "b": [0.0, 1.0, -np.inf, 2.0]})
+    feats = _features(train)
+    pipe = NumericPipeline().fit(train, feats)
+    assert pipe.train_nonfinite == {"a": 1, "b": 1}
+    assert pipe.median["a"] == 3.0  # inf excluded from statistics
+    Z = pipe.transform(pd.DataFrame({"a": [np.inf, 1.0], "b": [np.nan, -np.inf]}))
+    assert np.isfinite(Z).all() and pipe.last_nonfinite == {"a": 1, "b": 1}
+    state = pipe.state()
+    assert state["n_input_features"] == 2 and state["n_effective_features"] == 2
+    with pytest.raises(ValueError, match="infinite"):
+        NumericPipeline(PreprocessConfig(nonfinite="error")).fit(train, feats)
+
+
+def test_effective_feature_count_after_drops():
+    train = pd.DataFrame({"a": [1.0, 2.0, 3.0], "c": [7.0, 7.0, 7.0]})
+    feats = [FeatureInfo(name=c, source_type="numeric", pandas_dtype="float64",
+                         kind="continuous", n_unique=3, missing_rate=0.0,
+                         integer_valued=False) for c in train.columns]
+    state = NumericPipeline().fit(train, feats).state()
+    assert state["n_input_features"] == 2 and state["n_effective_features"] == 1
+
+
+def test_split_training_cap_keeps_val_test_fixed():
+    ids, y = np.arange(5000), _labels(5000, 0.3)
+    full = make_split(ids, y, SplitConfig(seed=4), "ds")
+    capped = make_split(ids, y, SplitConfig(seed=4, max_train_instances=1000), "ds")
+    for part in ("val", "test"):
+        assert set(full.loc[full.partition == part, "instance_id"]) == set(
+            capped.loc[capped.partition == part, "instance_id"])
+    train = capped.loc[capped.partition == "train"]
+    assert len(train) == 1000 and train.y.mean() == pytest.approx(0.3, abs=0.005)
+    unused = capped.loc[capped.partition == "unused", "instance_id"]
+    assert set(unused) | set(train.instance_id) == set(
+        full.loc[full.partition == "train", "instance_id"])
+    # cap larger than the training partition: no change
+    same = make_split(ids, y, SplitConfig(seed=4, max_train_instances=10_000), "ds")
+    assert same.partition.tolist() == full.partition.tolist()

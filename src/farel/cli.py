@@ -2,6 +2,7 @@
 
     farel data build      --config configs/smoke/data.yaml
     farel data inventory  --config configs/datasets/discovery.yaml [--tier3] [--only KEY ...]
+    farel store verify    [--store artifacts] [--stage STAGE ...]
 """
 
 from __future__ import annotations
@@ -71,6 +72,24 @@ def _cmd_data_inventory(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_store_verify(args: argparse.Namespace) -> int:
+    from farel.storage import ArtifactStore
+
+    store = ArtifactStore(args.store)
+    stages = args.stage or sorted(p.name for p in Path(args.store).iterdir()
+                                  if p.is_dir() and not p.name.startswith("."))
+    n_checked, n_bad = 0, 0
+    for stage in stages:
+        for art in store.list_ids(stage):
+            n_checked += 1
+            problems = store.verify(stage, art)
+            if problems:
+                n_bad += 1
+                print(f"FAIL {stage}/{art}: " + "; ".join(problems))
+    print(f"Verified {n_checked} artifacts: {n_checked - n_bad} ok, {n_bad} failed")
+    return 1 if n_bad else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="farel")
     sub = parser.add_subparsers(dest="group", required=True)
@@ -93,6 +112,12 @@ def main(argv: list[str] | None = None) -> int:
     inv.add_argument("--tier3", action="store_true", help="download data for remaining candidates")
     inv.add_argument("--only", nargs="*", help="restrict tier 3 to these dataset keys")
     inv.set_defaults(func=_cmd_data_inventory)
+
+    store = sub.add_parser("store").add_subparsers(dest="command", required=True)
+    verify = store.add_parser("verify", help="recompute SHA-256 of every artifact file")
+    verify.add_argument("--store", default=str(DEFAULT_STORE))
+    verify.add_argument("--stage", nargs="*")
+    verify.set_defaults(func=_cmd_store_verify)
 
     args = parser.parse_args(argv)
     return args.func(args)

@@ -83,6 +83,11 @@ class SplitConfig(FrozenConfig):
     test_frac: float = Field(default=0.2, gt=0.0, lt=1.0)
     seed: int = Field(default=0, ge=0)
     stratify: bool = True
+    max_train_instances: int | None = Field(
+        default=None, gt=0,
+        description="Cap on training rows (stratified subsample of the training partition; "
+                    "excess rows are marked 'unused'; validation/test unchanged)",
+    )
 
     @model_validator(mode="after")
     def _sum_to_one(self) -> SplitConfig:
@@ -107,6 +112,10 @@ class PreprocessConfig(FrozenConfig):
     """Numeric pipeline (ADR-002). Fitted on the training partition only."""
 
     pipeline: Literal["numeric"] = "numeric"
+    nonfinite: Literal["as_missing", "error"] = Field(
+        default="as_missing",
+        description="+/-inf: treated as missing (imputed with the train median) or rejected",
+    )
     imputation: Literal["median"] = "median"
     scaling: Literal["standard"] = "standard"
     output_dtype: Literal["float32", "float64"] = "float32"

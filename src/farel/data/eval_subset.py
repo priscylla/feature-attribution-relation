@@ -65,18 +65,24 @@ def select_eval_subset(
     chosen = order.iloc[:n_sel]
     selected = np.sort(chosen.instance_id.to_numpy())
     sel_counts = _counts(chosen.y.to_numpy())
-    minority = min(sel_counts.values())
+    test_counts = _counts(order.y.to_numpy())
+    test_minority = min(test_counts.values())
+    sel_minority = min(sel_counts.values())
     diagnostics = {
         "n_test": n_test,
         "n_selected": n_sel,
         "used_full_test": n_sel == n_test,
-        "test_class_counts": _counts(order.y.to_numpy()),
+        "test_class_counts": test_counts,
         "subset_class_counts": sel_counts,
         "test_positive_rate": float(order.y.mean()),
         "subset_positive_rate": float(chosen.y.mean()),
-        "minority_count": int(minority),
+        # Actual minority-class counts and flags for subgroup analyses (per-class
+        # strata of local analyses) in both the full test set and the subset.
+        "test_minority_count": int(test_minority),
+        "subset_minority_count": int(sel_minority),
         "min_minority": config.min_minority,
-        "minority_insufficient": bool(minority < config.min_minority),
+        "test_minority_insufficient": bool(test_minority < config.min_minority),
+        "subset_minority_insufficient": bool(sel_minority < config.min_minority),
         "selection": "stratified_order_prefix",
     }
     return selected, diagnostics

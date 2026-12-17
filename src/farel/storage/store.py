@@ -10,10 +10,17 @@ An artifact directory is first built under ``<root>/<stage>/.tmp/`` and moved
 into place with an atomic rename only after the writer finished and the marker
 was written. A directory without a marker never exists at the final path, so a
 crash mid-write cannot leave a half-written artifact that looks complete.
+
+Integrity: the marker lists every file of the artifact with its size and
+SHA-256. On reuse, the file set and sizes are checked (cheap); ``verify``
+recomputes the hashes (full check, also available as ``farel store verify``).
+A failed check raises ``ArtifactIntegrityError``; artifacts are never silently
+rebuilt or overwritten.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 import platform
 import shutil
@@ -43,6 +50,28 @@ _TRACKED_PACKAGES = (
     "shap",
     "lime",
 )
+
+
+class ArtifactIntegrityError(RuntimeError):
+    pass
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def file_manifest(directory: Path) -> dict[str, dict[str, Any]]:
+    """{relative path: {size, sha256}} for every file except the marker."""
+    out = {}
+    for f in sorted(directory.rglob("*")):
+        if f.is_file() and f.name != MARKER:
+            out[f.relative_to(directory).as_posix()] = {"size": f.stat().st_size,
+                                                        "sha256": _sha256(f)}
+    return out
 
 
 @dataclass(frozen=True)
@@ -91,8 +120,9 @@ def environment_info() -> dict[str, Any]:
 
 
 class ArtifactStore:
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, check_on_reuse: bool = True) -> None:
         self.root = Path(root)
+        self.check_on_reuse = check_on_reuse
 
     def path(self, stage: str, artifact_id: str) -> Path:
         if "/" in artifact_id or artifact_id.startswith("."):
@@ -104,6 +134,35 @@ class ArtifactStore:
 
     def marker(self, stage: str, artifact_id: str) -> dict[str, Any]:
         return read_json(self.path(stage, artifact_id) / MARKER)
+
+    def check(self, stage: str, artifact_id: str, full: bool = False) -> list[str]:
+        """Return integrity problems (empty list = OK).
+
+        ``full=False`` compares the file set and sizes; ``full=True`` also
+        recomputes SHA-256 hashes.
+        """
+        path = self.path(stage, artifact_id)
+        if not (path / MARKER).is_file():
+            return ["missing completion marker"]
+        expected = self.marker(stage, artifact_id).get("files")
+        if expected is None:
+            return ["marker has no file manifest (created before integrity tracking)"]
+        problems = []
+        actual = {f.relative_to(path).as_posix(): f for f in path.rglob("*")
+                  if f.is_file() and f.name != MARKER}
+        for name in sorted(set(expected) - set(actual)):
+            problems.append(f"missing file: {name}")
+        for name in sorted(set(actual) - set(expected)):
+            problems.append(f"unexpected file: {name}")
+        for name in sorted(set(expected) & set(actual)):
+            if actual[name].stat().st_size != expected[name]["size"]:
+                problems.append(f"size mismatch: {name}")
+            elif full and _sha256(actual[name]) != expected[name]["sha256"]:
+                problems.append(f"hash mismatch: {name}")
+        return problems
+
+    def verify(self, stage: str, artifact_id: str) -> list[str]:
+        return self.check(stage, artifact_id, full=True)
 
     def list_ids(self, stage: str) -> list[str]:
         stage_dir = self.root / stage
@@ -130,6 +189,10 @@ class ArtifactStore:
         """
         final = self.path(stage, artifact_id)
         if (final / MARKER).is_file():
+            if self.check_on_reuse:
+                problems = self.check(stage, artifact_id)
+                if problems:
+                    raise ArtifactIntegrityError(f"{stage}/{artifact_id}: {problems}")
             return ArtifactRef(stage, artifact_id, final, created=False)
         if final.exists():
             # Directory without marker: only possible if created outside this API.
@@ -148,6 +211,7 @@ class ArtifactStore:
                 "config": config,
                 "parents": list(parents),
                 "summary": summary or {},
+                "files": file_manifest(tmp),
                 "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
                 "duration_s": round(time.time() - started, 3),
                 "environment": environment_info(),

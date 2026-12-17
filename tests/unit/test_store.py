@@ -62,3 +62,52 @@ def test_parquet_roundtrip_and_byte_identical(tmp_path):
     assert (tmp_path / "1.parquet").read_bytes() == (tmp_path / "2.parquet").read_bytes()
     back = read_parquet(tmp_path / "1.parquet")
     pd.testing.assert_frame_equal(back, df, check_dtype=False)
+
+
+def test_marker_records_file_manifest_and_verify_detects_tampering(store: ArtifactStore):
+    from farel.storage import ArtifactIntegrityError
+
+    def writer(out):
+        write_json({"v": 1}, out / "a.json")
+        (out / "sub").mkdir()
+        (out / "sub" / "b.txt").write_text("hello")
+
+    ref = store.get_or_create("stage", "art-i", writer)
+    files = store.marker("stage", "art-i")["files"]
+    assert set(files) == {"a.json", "sub/b.txt"}
+    assert len(files["sub/b.txt"]["sha256"]) == 64
+    assert store.verify("stage", "art-i") == []
+
+    # same-size corruption: only the full (hash) check detects it
+    (ref.path / "sub" / "b.txt").write_text("jello")
+    assert store.check("stage", "art-i") == []
+    assert store.verify("stage", "art-i") == ["hash mismatch: sub/b.txt"]
+
+    # size change and extra file are detected cheaply, and reuse refuses the artifact
+    (ref.path / "sub" / "b.txt").write_text("hello!!")
+    (ref.path / "extra.txt").write_text("x")
+    problems = store.check("stage", "art-i")
+    assert problems == ["unexpected file: extra.txt", "size mismatch: sub/b.txt"]
+    with pytest.raises(ArtifactIntegrityError):
+        store.get_or_create("stage", "art-i", writer)
+
+    (ref.path / "a.json").unlink()
+    assert "missing file: a.json" in store.verify("stage", "art-i")
+
+
+def test_reuse_check_can_be_disabled(tmp_path):
+    lax = ArtifactStore(tmp_path / "s", check_on_reuse=False)
+    ref = lax.get_or_create("stage", "a", lambda out: (out / "f").write_text("1") and None)
+    (ref.path / "f").write_text("12345")
+    assert not lax.get_or_create("stage", "a", lambda out: None).created
+
+
+def test_cli_store_verify(tmp_path, capsys):
+    from farel.cli import main
+
+    store = ArtifactStore(tmp_path / "s")
+    ref = store.get_or_create("st", "a", lambda out: (out / "f.txt").write_text("abc") and None)
+    assert main(["store", "verify", "--store", str(tmp_path / "s")]) == 0
+    (ref.path / "f.txt").write_text("abd")
+    assert main(["store", "verify", "--store", str(tmp_path / "s")]) == 1
+    assert "hash mismatch: f.txt" in capsys.readouterr().out

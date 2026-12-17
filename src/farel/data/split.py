@@ -14,6 +14,7 @@ from farel.data.specs import SplitConfig
 from farel.seeding import derive_seed
 
 PARTITIONS = ("train", "val", "test")
+UNUSED = "unused"  # training rows beyond max_train_instances
 
 
 class SplitError(ValueError):
@@ -55,6 +56,15 @@ def make_split(
     partition.loc[train_ids] = "train"
     partition.loc[val_ids] = "val"
     partition.loc[test_ids] = "test"
+    if config.max_train_instances is not None and len(train_ids) > config.max_train_instances:
+        train_y = labels[np.isin(ids, train_ids)]
+        train_sorted = ids[np.isin(ids, train_ids)]
+        kept, _ = train_test_split(
+            train_sorted, train_size=config.max_train_instances,
+            random_state=derive_seed(config.seed, "split-train-cap", dataset_id),
+            stratify=train_y if config.stratify else None,
+        )
+        partition.loc[np.setdiff1d(train_sorted, kept)] = UNUSED
     out = pd.DataFrame({"instance_id": ids, "partition": partition.to_numpy(), "y": labels})
     for part in PARTITIONS:
         part_y = out.loc[out.partition == part, "y"]

@@ -11,6 +11,7 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [005](005-routine-engineering-defaults.md) | Routine engineering defaults | Accepted |
 | [006](006-scope-rq4-rq5-removed.md) | Scope narrowed to model performance (RQ4, RQ5 removed) | Accepted (amended) |
 | [007](007-dataset-rules.md) | Dataset-specific rules: missing-value sentinels, positive class, unresolved conventions | Accepted |
+| [009](009-cache-invalidation-and-integrity.md) | Cache invalidation via stage implementation versions; artifact integrity | Accepted |
 
 ## Template
 

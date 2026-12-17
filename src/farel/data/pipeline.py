@@ -50,7 +50,13 @@ from farel.hashing import content_hash
 from farel.ids import make_id
 from farel.storage import ArtifactStore, read_json, read_parquet, write_json, write_parquet
 
-DATA_SCHEMA_VERSION = 2
+# Stage implementation versions (ADR-009). Each stage's version is part of the
+# IDs of its artifacts. Bump a stage's version whenever a code change alters
+# what the stage writes (content or format); downstream IDs change with it
+# because they include upstream IDs. Documentation-only or refactoring changes
+# must not bump versions. tests/integration/test_stage_versions.py fails when
+# a stage's output changes without a version bump.
+STAGE_VERSIONS = {"datasets": 3, "splits": 2, "prepared": 2, "eval_sets": 2}
 ID_COL, Y_COL, YRAW_COL, PART_COL = "_instance_id", "_y", "_y_raw", "partition"
 RESERVED = {ID_COL, Y_COL, YRAW_COL, PART_COL}
 
@@ -104,7 +110,7 @@ def materialize_dataset(
             + " | ".join(u.description for u in rule.unresolved_conventions)
         )
     config = {
-        "schema_version": DATA_SCHEMA_VERSION,
+        "stage_version": STAGE_VERSIONS[STAGE_DATASETS],
         "spec": spec,
         "typing": typing_config,
         "overrides": sorted((o.model_dump(mode="json") for o in ds_overrides.values()),
@@ -144,6 +150,7 @@ def materialize_dataset(
         X = raw.X.loc[keep].reset_index(drop=True)
         X.columns = list(map(str, X.columns))
         ids = raw_ids[keep]
+        missing_raw = float(X.isna().to_numpy().mean()) if X.size else 0.0
         X, sentinel_counts = apply_sentinels(X, rule)
 
         features = type_features(X, raw.source_types, typing_config, ds_overrides)
@@ -174,7 +181,11 @@ def materialize_dataset(
             "rule": rule.model_dump(mode="json") if rule is not None else None,
             "sentinel_replacements": sentinel_counts,
             "typing": summary.to_dict(),
+            # Missingness before and after documented missing-value conventions.
+            "missing_rate_raw": missing_raw,
             "missing_rate": float(X.isna().to_numpy().mean()) if X.size else 0.0,
+            "missing_by_feature": {c: int(n) for c, n in X.isna().sum().items() if n},
+            "nonfinite_by_feature": _nonfinite_counts(X),
             "fingerprint": data_fingerprint(X, y),
             "provenance": raw.provenance,
         }
@@ -184,6 +195,16 @@ def materialize_dataset(
 
     store.get_or_create(STAGE_DATASETS, dataset_id, writer, config=config)
     return dataset_id
+
+
+def _nonfinite_counts(X: pd.DataFrame) -> dict[str, int]:
+    out = {}
+    for c in X.columns:
+        if pd.api.types.is_numeric_dtype(X[c]):
+            n = int(np.isinf(X[c].to_numpy(dtype=np.float64)).sum())
+            if n:
+                out[c] = n
+    return out
 
 
 def load_dataset(store: ArtifactStore, dataset_id: str) -> TabularDataset:
@@ -214,7 +235,8 @@ def label_mapping_hash_of(store: ArtifactStore, dataset_id: str) -> str:
 
 
 def materialize_split(store: ArtifactStore, dataset_id: str, config: SplitConfig) -> str:
-    split_id = make_id("split", config, [dataset_id])
+    split_id = make_id("split", {"stage_version": STAGE_VERSIONS[STAGE_SPLITS],
+                                 "config": config}, [dataset_id])
 
     def writer(out: Path) -> dict[str, Any]:
         table = read_parquet(store.path(STAGE_DATASETS, dataset_id) / "data.parquet",
@@ -243,7 +265,8 @@ def load_split(store: ArtifactStore, split_id: str) -> pd.DataFrame:
 def materialize_prepared(
     store: ArtifactStore, dataset_id: str, split_id: str, config: PreprocessConfig
 ) -> str:
-    prepared_id = make_id("prep", config, [dataset_id, split_id])
+    prepared_id = make_id("prep", {"stage_version": STAGE_VERSIONS[STAGE_PREPARED],
+                                   "config": config}, [dataset_id, split_id])
 
     def writer(out: Path) -> dict[str, Any]:
         ds = load_dataset(store, dataset_id)
@@ -254,18 +277,27 @@ def materialize_prepared(
         # Labels are never re-encoded downstream: they must match the dataset artifact.
         if not np.array_equal(np.array([split_y[i] for i in ds.instance_id]), ds.y):
             raise RuntimeError(f"Labels in split {split_id} differ from dataset {dataset_id}")
+        # Rows beyond the training cap ('unused') are not prepared.
+        used = np.isin(partitions, ("train", "val", "test"))
+        X_used = ds.X.loc[used].reset_index(drop=True)
+        partitions = partitions[used]
         is_train = partitions == "train"
-        transformer = build_transformer(config).fit(ds.X.loc[is_train], ds.features)
-        Z = transformer.transform(ds.X)
+        transformer = build_transformer(config).fit(X_used.loc[is_train], ds.features)
+        Z = transformer.transform(X_used)
+        nonfinite = dict(transformer.last_nonfinite)
         table = pd.concat([
-            pd.DataFrame({ID_COL: ds.instance_id, PART_COL: partitions, Y_COL: ds.y}),
+            pd.DataFrame({ID_COL: ds.instance_id[used], PART_COL: partitions, Y_COL: ds.y[used]}),
             pd.DataFrame(Z, columns=transformer.output_features),
         ], axis=1)
         write_parquet(table, out / "X.parquet")
         state = transformer.state()
         write_json(state, out / "transformer.json")
-        return {"n_output_features": len(transformer.output_features),
+        return {"n_input_features": state["n_input_features"],
+                "n_effective_features": state["n_effective_features"],
+                "n_output_features": state["n_effective_features"],
                 "dropped": state["dropped"],
+                "nonfinite_as_missing": {"train": state["train_nonfinite"], "all_used": nonfinite},
+                "n_unused_rows": int((~used).sum()),
                 "label_mapping_hash": ds.target_info["mapping_hash"]}
 
     store.get_or_create(STAGE_PREPARED, prepared_id, writer, config=config,
@@ -305,7 +337,8 @@ def load_prepared(store: ArtifactStore, prepared_id: str) -> PreparedData:
 
 
 def materialize_eval_set(store: ArtifactStore, split_id: str, config: EvalSubsetConfig) -> str:
-    eval_set_id = make_id("eval", config, [split_id])
+    eval_set_id = make_id("eval", {"stage_version": STAGE_VERSIONS[STAGE_EVAL],
+                                   "config": config}, [split_id])
 
     def writer(out: Path) -> dict[str, Any]:
         split = load_split(store, split_id).rename(columns={ID_COL: "instance_id", Y_COL: "y"})
