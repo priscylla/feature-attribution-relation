@@ -42,7 +42,8 @@ def test_manifest_v1_history_and_approved_settings():
     # later amended (ADR-008, 2nd and 3rd amendments). All other criteria are unchanged.
     assert MANIFEST.criteria.min_instances == 1000
     assert MANIFEST.criteria.min_minority_instances == 150
-    amended = ("min_instances", "min_minority_instances", "minority_requirements", "test_fraction")
+    amended = ("min_instances", "min_minority_instances", "minority_requirements", "test_fraction",
+               "max_abs_standardized_value")  # C11 added later (seventh amendment)
     unchanged = {k: v for k, v in criteria.model_dump().items() if k not in amended}
     v1_rest = {k: v for k, v in MANIFEST.criteria.model_dump().items() if k not in amended}
     assert v1_rest == unchanged

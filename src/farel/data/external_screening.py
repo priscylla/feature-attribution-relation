@@ -142,8 +142,48 @@ def run_external_screening(inventory_dir: Path, out_dir: Path, cache: Path, crit
     return res
 
 
-def verify_benchmark(manifest, store, cache: Path, overrides, rules) -> pd.DataFrame:
-    """Build every manifest dataset through the pipeline; one row of realised sizes per dataset."""
+def standardized_extremes(prepared: pd.DataFrame, threshold: float | None = None) -> dict:
+    """C11 statistics of a prepared matrix (training-median imputation + standardisation).
+
+    Returns the largest absolute standardised value over all partitions, where it occurs,
+    the largest value in the training partition, and the number of cells, rows and
+    explanation-relevant partitions above ``threshold``.
+    """
+    import numpy as np
+
+    from farel.data.pipeline import ID_COL, PART_COL, Y_COL
+
+    cols = [c for c in prepared.columns if c not in (ID_COL, PART_COL, Y_COL)]
+    z = np.abs(prepared[cols].to_numpy(dtype=float))
+    if not np.isfinite(z).all():
+        raise ValueError("prepared matrix contains non-finite values")
+    flat = int(np.argmax(z))
+    row, col = divmod(flat, z.shape[1])
+    train = (prepared[PART_COL] == "train").to_numpy()
+    out = {
+        "max_abs_z": float(z[row, col]),
+        "max_abs_z_partition": str(prepared[PART_COL].iloc[row]),
+        "max_abs_z_feature": cols[col],
+        "max_abs_z_train": float(z[train].max()) if train.any() else float("nan"),
+    }
+    if threshold is not None:
+        above = z > threshold
+        out.update({
+            "c11_threshold": float(threshold),
+            "c11_cells_above": int(above.sum()),
+            "c11_rows_above": int(above.any(axis=1).sum()),
+            "c11_features_above": int(above.any(axis=0).sum()),
+            "c11_pass": bool(not above.any()),
+        })
+    return out
+
+
+def verify_benchmark(manifest, store, cache: Path, overrides, rules,
+                     max_abs_z: float | None = None) -> pd.DataFrame:
+    """Build every manifest dataset through the pipeline; one row of realised sizes per dataset.
+
+    ``max_abs_z``: C11 threshold (default: the manifest's criterion, if any).
+    """
     from farel.data.pipeline import (
         STAGE_DATASETS,
         STAGE_EVAL,
@@ -155,6 +195,8 @@ def verify_benchmark(manifest, store, cache: Path, overrides, rules) -> pd.DataF
 
     built = build_data(manifest.data_build_config(), store, cache, overrides, rules)
     entries = {e.dataset_key: e for e in manifest.entries}
+    if max_abs_z is None:
+        max_abs_z = manifest.criteria.max_abs_standardized_value
     rows = []
     for r in built.itertuples():
         problems = []
@@ -178,6 +220,9 @@ def verify_benchmark(manifest, store, cache: Path, overrides, rules) -> pd.DataF
             "test_minority": ev["test_minority_count"],
             "subset_minority": ev["subset_minority_count"],
             "subset_minority_flag": ev["subset_minority_insufficient"],
+            **standardized_extremes(
+                pd.read_parquet(store.path(STAGE_PREPARED, r.prepared_id) / "X.parquet"),
+                max_abs_z),
             "integrity_problems": "; ".join(problems),
         })
     return pd.DataFrame(rows)

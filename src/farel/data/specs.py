@@ -170,6 +170,12 @@ class EligibilityCriteria(FrozenConfig):
     test_fraction: float = Field(
         default=0.2, gt=0, lt=1,
         description="Test-partition fraction used for the expected test-minority check")
+    max_abs_standardized_value: float | None = Field(
+        default=None, gt=0,
+        description="C11 (ADR-008, seventh amendment): after training-derived median "
+                    "imputation and standardisation on the benchmark split, no value in any "
+                    "partition may exceed this absolute value. Evaluated at the prepared "
+                    "stage for datasets satisfying C1-C10")
 
     def minority_requirement(self, n_instances: float | None) -> MinorityRequirement | None:
         """Applicable C6 requirement for a dataset of ``n_instances`` rows."""

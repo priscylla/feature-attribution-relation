@@ -6,6 +6,7 @@ import json
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from farel.data.external import (
     content_fingerprint,
@@ -193,3 +194,21 @@ def test_screening_snapshot_columns_and_order(tmp_path):
     assert tuple(external.columns) == SNAPSHOT_EXTERNAL_COLUMNS
     assert list(external.external_key) == ["pmlb-a", "uci-9"]
     assert json.loads(files[3].read_text()) == {"k": 1}
+
+
+def test_standardized_extremes_c11():
+    from farel.data.external_screening import standardized_extremes
+
+    X = pd.DataFrame({"_instance_id": [0, 1, 2, 3],
+                      "partition": ["train", "train", "val", "test"], "_y": [0, 1, 0, 1],
+                      "a": [1.0, -1.0, 0.5, -150.0], "b": [0.0, 2.0, 120.0, 0.1]})
+    out = standardized_extremes(X, 100)
+    assert out["max_abs_z"] == 150.0 and out["max_abs_z_partition"] == "test"
+    assert out["max_abs_z_feature"] == "a" and out["max_abs_z_train"] == 2.0
+    assert (out["c11_cells_above"], out["c11_rows_above"], out["c11_features_above"]) == (2, 2, 2)
+    assert out["c11_pass"] is False
+    assert standardized_extremes(X, 200)["c11_pass"] is True
+    assert "c11_pass" not in standardized_extremes(X)
+    X.loc[0, "a"] = np.inf
+    with pytest.raises(ValueError):
+        standardized_extremes(X, 100)

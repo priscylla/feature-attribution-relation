@@ -220,19 +220,24 @@ def _cmd_data_verify(args: argparse.Namespace) -> int:
     from farel.storage import ArtifactStore
 
     manifest = BenchmarkManifest.from_yaml(args.manifest)
+    threshold = args.max_abs_z
+    if threshold is None:
+        threshold = manifest.criteria.max_abs_standardized_value
     table = verify_benchmark(manifest, ArtifactStore(args.store), Path(args.cache),
                              FeatureOverrides.from_yaml(args.overrides),
-                             DatasetRules.from_yaml(args.rules))
+                             DatasetRules.from_yaml(args.rules), max_abs_z=threshold)
     print(table.to_string(index=False))
     if args.out:
         Path(args.out).parent.mkdir(parents=True, exist_ok=True)
         table.to_csv(args.out, index=False)
     bad = table[(table.integrity_problems != "")
                 | (table.positive_label.astype(str) != table.manifest_positive_label.astype(str))]
+    c11 = table[~table.c11_pass] if "c11_pass" in table else table.iloc[:0]
     missing = len(manifest.entries) - len(table)
     print(f"{manifest.manifest_id}: {len(table)} datasets built, {len(bad)} with problems, "
-          f"{missing} missing")
-    return 1 if (len(bad) or missing) else 0
+          f"{missing} missing, {len(c11)} violating C11"
+          + (f" (|z| > {threshold:g}): {', '.join(c11.dataset_key)}" if len(c11) else ""))
+    return 1 if (len(bad) or missing or len(c11)) else 0
 
 
 def _cmd_store_verify(args: argparse.Namespace) -> int:
@@ -316,6 +321,8 @@ def main(argv: list[str] | None = None) -> int:
     ver = data.add_parser("verify", help="build a manifest's datasets and check every artifact")
     ver.add_argument("--manifest", required=True)
     ver.add_argument("--out", default=None, help="CSV of realised partition sizes")
+    ver.add_argument("--max-abs-z", type=float, default=None,
+                     help="C11 threshold (default: the manifest's criterion)")
     ver.add_argument("--store", default=str(DEFAULT_STORE))
     ver.add_argument("--cache", default=str(DEFAULT_CACHE))
     ver.add_argument("--overrides", default=str(DEFAULT_OVERRIDES))
