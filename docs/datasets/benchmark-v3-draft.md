@@ -1,6 +1,6 @@
-# Benchmark v3 (DRAFT for approval, 2026-12-17): OpenML screening
+# Benchmark v3 (APPROVED 2026-12-17): OpenML screening
 
-**Status: draft, not approved.** It supersedes the unapproved draft benchmark-v2.
+**Status: approved by the project lead as the OpenML benchmark** (manifest status `final`). It supersedes the unapproved draft benchmark-v2. Phishing_Legitimate_full is excluded (C2: ternary rule outcomes are categorical; review v9).
 - **Scope:** OpenML candidates only. UCI and PMLB screening (step 2) awaits authorisation.
 - **Criteria:** ADR-008 with its second amendment (C5: n ≥ 500) and third amendment (size-banded C6).
 - **Independence from outcomes:** selection used no model performance or attribution agreement.
@@ -65,13 +65,13 @@ Why the new candidates are excluded:
 
 ## 3. Draft benchmark: 20 datasets, 18 independent units
 
-Two families: `nasa-mdp` (pc3, pc4) and `delve-breiman` (ringnorm, twonorm).
+Two families: `nasa-mdp` (pc3, pc4) and `delve-breiman` (ringnorm, twonorm). Independent units by origin: **11 empirical** (pc3/pc4 count once), **4 artificial** (ringnorm/twonorm count once), **3 simulated**.
 
 | Origin | Count | Datasets |
 |---|---|---|
-| **Empirical** | **12** | spambase, pc3, pc4, phoneme, qsar-biodeg, APSFailure, Pulsar HTRU2, Santander 2019, polish bankruptcy, Pumpkin Seeds, Taiwanese bankruptcy, wdbc |
-| **Artificial** | **5** | hill-valley, madelon, ringnorm, twonorm, autoUniv-au1-1000 |
-| **Simulated** | **3** | MagicTelescope (Monte Carlo), HIGGS (Monte Carlo), electrical-grid stability |
+| **Empirical** | **12 datasets, 11 independent units** | spambase, pc3, pc4, phoneme, qsar-biodeg, APSFailure, Pulsar HTRU2, Santander 2019, polish bankruptcy, Pumpkin Seeds, Taiwanese bankruptcy, wdbc |
+| **Artificial** | **5 datasets, 4 independent units** | hill-valley, madelon, ringnorm, twonorm, autoUniv-au1-1000 |
+| **Simulated** | **3 datasets, 3 independent units** | MagicTelescope (Monte Carlo), HIGGS (Monte Carlo), electrical-grid stability |
 
 Partition sizes are actual pipeline results: grouped splits, the 100,000-row training cap and the explanation subset of at most 500. ⚑ = explanation-subset minority count below 30, the subgroup threshold for class-specific local analyses. Every dataset meets its banded test-minority requirement in the actual grouped split; the smallest test minority is 31 (pc3).
 
@@ -107,7 +107,7 @@ Partition sizes are actual pipeline results: grouped splits, the 100,000-row tra
 
 1. **The criterion changes yield little:** 19 → 20 datasets. The binding constraints are numeric-only predictors (C2), documented provenance (C9) and data quality (C10), not size or minority count. Further relaxation of C5/C6 would not change this.
 2. **Small, heterogeneous benchmark:**
-   - 18 independent units, of which only 12 are empirical datasets;
+   - 18 independent units, of which 11 are empirical (12 empirical datasets);
    - RQ1 generalisability claims must be scoped to numeric tabular binary classification on this set;
    - results should be reported by origin.
 3. **Small-sample datasets** (wdbc with a 114-instance test set; pc3, pc4, qsar-biodeg, autoUniv and hill-valley with 200–311) give noisy ROC-AUC and agreement estimates. Their estimates need uncertainty quantification, and dataset-level heterogeneity should be modelled.
@@ -115,7 +115,7 @@ Partition sizes are actual pipeline results: grouped splits, the 100,000-row tra
    - APSFailure (9) and Taiwanese bankruptcy (16) fall below 30 minority instances in the explanation subset;
    - the correct/incorrect subgroups will be assessed in M4 and may be smaller still for other datasets.
 5. **The NASA family** (pc3, pc4) still contains about 8% duplicate rows. They are kept in one partition, but duplicates weight the explanation subsets.
-6. **Pending: Phishing_Legitimate_full.** Its ternary rule features need your decision (ordinal measurement or categorical code). It would add one empirical dataset.
+6. **Phishing_Legitimate_full** is excluded by the project lead's decision (ternary rule outcomes are categorical codes; C2).
 7. **Positive classes chosen by the minority rule** for datasets without a documented convention, e.g. electrical grid `stable`. These affect only the sign convention of positive-class attributions.
 8. **Snapshot provenance:** the run's working tree differed from the commit only in an ADR text file (recorded in the provenance file).
 

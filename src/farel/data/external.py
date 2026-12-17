@@ -118,8 +118,27 @@ def _text(fragment: str) -> str:
     return " ".join(html.unescape(_TAG.sub(" ", fragment)).split())
 
 
-def parse_uci_page(page: str) -> dict[str, Any]:
-    """Characteristics, counts, variables table and summary text of a UCI dataset page."""
+def _embedded_variables(page: str, uci_id: int | None) -> list[dict[str, str]] | None:
+    """Full variable list from the page's embedded JSON (the HTML table shows only 10 rows)."""
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r'\\"variables\\":\[', page):
+        chunk = page[m.end() - 1: m.end() - 1 + 500_000].replace('\\"', '"')
+        try:
+            items, _ = decoder.raw_decode(chunk)
+        except ValueError:
+            continue
+        if not items or not all(isinstance(i, dict) and "role" in i for i in items):
+            continue
+        if uci_id is not None and any(i.get("datasetID") not in (uci_id, None) for i in items):
+            continue
+        return [{"name": str(i.get("name")), "role": str(i.get("role")),
+                 "type": str(i.get("type")),
+                 "missing": "yes" if i.get("missingValues") else "no"} for i in items]
+    return None
+
+
+def parse_uci_page(page: str, uci_id: int | None = None) -> dict[str, Any]:
+    """Characteristics, counts, variables and summary text of a UCI dataset page."""
     fields: dict[str, Any] = {}
     for label in ("Dataset Characteristics", "Subject Area", "Associated Tasks",
                   "Feature Type", "# Instances", "# Features"):
@@ -138,7 +157,9 @@ def parse_uci_page(page: str) -> dict[str, Any]:
     sections = re.findall(
         r'<p class="text-md font-semibold">([^<]+)</p>\s*<div>\s*<p[^>]*>(.*?)</p>', page, re.S)
     info = {_text(k): _text(v) for k, v in sections}
-    fields["variables"] = variables
+    embedded = _embedded_variables(page, uci_id)
+    fields["variables_source"] = "embedded_json" if embedded else "html_table"
+    fields["variables"] = embedded if embedded else variables
     fields["abstract"] = _text(abstracts[-1]) if abstracts else ""
     fields["info"] = info
     fields["text"] = " ".join(x for x in (fields["abstract"], *info.values()) if x)
@@ -167,7 +188,7 @@ def uci_catalogue(cache_dir: Path, progress: Callable[[str], None] | None = None
             out.append({"source": "uci", "source_id": str(uci_id), "name": item["name"],
                         "page_error": True})
             continue
-        f = parse_uci_page(page)
+        f = parse_uci_page(page, uci_id)
         variables = f["variables"]
         targets = [v for v in variables if v["role"].lower() == "target"]
         out.append({

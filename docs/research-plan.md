@@ -84,6 +84,6 @@ Scope effects on the plan: no faithfulness stage and no meta-feature module. M5 
 
 **Already decided:** primary attribution target is the positive-class logit, with probability-based attribution as a sensitivity analysis (ADR-010); provisional training cap of 100,000 rows (ADR-008); no dedicated model-complexity analysis, only basic architecture and training metadata (ADR-006).
 
-**Benchmark:** criteria C1–C10 approved (ADR-008), with C5 lowered to n ≥ 500 and C6 size-banded (amendments). benchmark-v1 is provisional and draft benchmark-v2 is superseded. **Draft benchmark-v3** (OpenML: 20 datasets, 18 independent units; 12 empirical, 5 artificial, 3 simulated) awaits approval: [datasets/benchmark-v3-draft.md](datasets/benchmark-v3-draft.md). UCI/PMLB screening (step 2) awaits authorisation.
+**Benchmark:** criteria C1–C10 approved (ADR-008), with C5 lowered to n ≥ 500 and C6 size-banded (amendments). benchmark-v1 is provisional and draft benchmark-v2 is superseded. **benchmark-v3** (OpenML: 20 datasets, 18 independent units; 12 empirical datasets = 11 units, 5 artificial = 4 units, 3 simulated) was **approved** on 2026-12-17: [datasets/benchmark-v3-draft.md](datasets/benchmark-v3-draft.md). UCI/PMLB screening (step 2) is authorised and in progress; a consolidated benchmark will be proposed for approval.
 
 **M3 proposal:** [proposals/m3-models-and-training.md](proposals/m3-models-and-training.md) (awaiting approval; not implemented).

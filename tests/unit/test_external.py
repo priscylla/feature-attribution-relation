@@ -111,3 +111,18 @@ def test_screen_external_catalogue_and_data_tiers_and_overlap():
     assert "load_failed:OSError" in out.loc["uci-6", "review_notes"]
     assert out.loc["uci-7", "eligibility"] == "pending_review"   # metadata gap, not exclusion
     assert out.loc["uci-7", "review_notes"] == "review_metadata:no_declared_target"
+
+
+def test_parse_uci_page_uses_embedded_full_variable_list():
+    import json as _json
+
+    variables = [{"ID": i, "datasetID": 7, "name": f"v{i}", "role": "Feature",
+                  "type": "Continuous", "missingValues": False} for i in range(12)]
+    variables.append({"ID": 99, "datasetID": 7, "name": "income", "role": "Target",
+                      "type": "Binary", "missingValues": False})
+    blob = _json.dumps({"variables": variables}, separators=(",", ":")).replace('"', '\\"')
+    page = PAGE + f'<script>self.__data = "{blob}";</script>'
+    f = parse_uci_page(page, uci_id=7)
+    assert f["variables_source"] == "embedded_json"
+    assert len(f["variables"]) == 13 and f["variables"][-1]["role"] == "Target"
+    assert parse_uci_page(page, uci_id=8)["variables_source"] == "html_table"

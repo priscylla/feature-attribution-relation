@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 8
+review_version: 9
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -804,6 +804,14 @@ decisions:
     C6 rule.
   evidence: 28.2% of rows duplicate an earlier row (features and label) and 22.6% share features with
     a differently labelled row; NASA defect data quality issues documented by Shepperd et al. (2013).
+- dataset_key: openml-46868
+  decision: exclude
+  criteria:
+  - C2
+  reason: Ternary rule-outcome features (-1 / 0 / 1) are categorical codes (project lead decision, 2026-12-17).
+  evidence: Features ending in 'RT' (e.g. SubdomainLevelRT, UrlLengthRT, PctExtResourceUrlsRT) encode
+    rule outcomes legitimate / suspicious / phishing as -1 / 0 / 1 (Tan 2018, phishing dataset documentation);
+    flagged as integer-coded by tier-3 typing.
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude
