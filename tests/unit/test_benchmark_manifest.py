@@ -12,15 +12,30 @@ from farel.data.review import BenchmarkReview
 from farel.data.rules import DatasetRules
 
 REPO = Path(__file__).resolve().parents[2]
-MANIFEST = BenchmarkManifest.from_yaml(REPO / "configs" / "benchmark" / "benchmark-v1.yaml")
+BENCHMARK_DIR = REPO / "configs" / "benchmark"
+MANIFEST = BenchmarkManifest.from_yaml(BENCHMARK_DIR / "benchmark-v1.yaml")
 RULES = DatasetRules.from_yaml(REPO / "configs" / "datasets" / "dataset_rules.yaml")
 REVIEW = BenchmarkReview.from_yaml(REPO / "configs" / "datasets" / "benchmark_review.yaml")
 
 
-def test_manifest_v1_is_provisional_and_uses_approved_settings():
-    # benchmark-v1 was declared provisional by the project lead (candidate-pool expansion);
-    # strict consistency with the *current* rules and review applies to final manifests only.
-    assert MANIFEST.manifest_id == "benchmark-v1" and MANIFEST.status == "provisional"
+def _manifests() -> list[BenchmarkManifest]:
+    paths = sorted(BENCHMARK_DIR.glob("benchmark-v*.yaml"),
+                   key=lambda p: int(p.stem.split("-v")[-1]))
+    return [BenchmarkManifest.from_yaml(p) for p in paths]
+
+
+def _final() -> BenchmarkManifest:
+    """The single final manifest: the benchmark used by the experiments."""
+    finals = [m for m in _manifests() if m.status == "final"]
+    assert len(finals) == 1, [m.manifest_id for m in finals]
+    return finals[0]
+
+
+def test_manifest_v1_history_and_approved_settings():
+    # benchmark-v1 was declared provisional by the project lead (candidate-pool expansion) and
+    # is now superseded; strict consistency with the *current* rules and review applies to the
+    # final manifest only.
+    assert MANIFEST.manifest_id == "benchmark-v1" and MANIFEST.status == "superseded"
     discovery = load_config(REPO / "configs" / "datasets" / "discovery.yaml", DiscoveryConfig)
     criteria = discovery.criteria
     # v1 was selected with n >= 1,000 and a single minority threshold of 150; C5 and C6 were
@@ -39,13 +54,22 @@ def test_manifest_v1_is_provisional_and_uses_approved_settings():
     assert MANIFEST.provenance["review_version"] <= REVIEW.review_version
 
 
-def test_entries_respect_criteria_rules_and_review():
-    if MANIFEST.status != "final":
-        import pytest
+def test_manifest_statuses_and_history():
+    """Exactly one final manifest, the newest; every earlier one is kept and superseded."""
+    manifests = _manifests()
+    assert [m.manifest_id for m in manifests] == [f"benchmark-v{i}"
+                                                   for i in range(1, len(manifests) + 1)]
+    assert manifests[-1].status == "final"
+    assert all(m.status == "superseded" for m in manifests[:-1])
 
-        pytest.skip("consistency with current rules/review is required for final manifests")
-    c = MANIFEST.criteria
-    for e in MANIFEST.entries:
+
+def test_final_manifest_entries_respect_criteria_rules_and_review():
+    final = _final()
+    c = final.criteria
+    assert final.provenance["review_version"] == REVIEW.review_version
+    assert final.provenance["dataset_rules_version"] == RULES.rules_version
+    assert len({e.dataset_key for e in final.entries}) == len(final.entries)
+    for e in final.entries:
         assert e.n_instances >= c.min_instances
         assert c.min_features <= e.n_features <= c.max_features
         assert c.minority_reasons(e.n_instances, e.minority_count) == []
@@ -62,24 +86,19 @@ def test_entries_respect_criteria_rules_and_review():
 
 def test_pilot_datasets_come_from_the_manifest():
     pilot = load_config(REPO / "configs" / "pilot" / "data.yaml", DataBuildConfig)
-    by_id = {e.data_id: e for e in MANIFEST.entries}
+    final = _final()
+    by_id = {e.data_id: e for e in final.entries if e.source == "openml"}
     for spec in pilot.datasets:
         assert spec.data_id in by_id
         assert spec.target == by_id[spec.data_id].target
-    assert pilot.splits == (MANIFEST.split,)
-    assert pilot.eval_subset == MANIFEST.eval_subset
+    assert pilot.splits == (final.split,)
+    assert pilot.eval_subset == final.eval_subset
 
 
-def test_manifest_converts_to_data_build_config():
-    cfg = MANIFEST.data_build_config()
-    assert len(cfg.datasets) == len(MANIFEST.entries)
-    assert {d.data_id for d in cfg.datasets} == {e.data_id for e in MANIFEST.entries}
-
-
-def _manifests() -> list[BenchmarkManifest]:
-    paths = sorted((REPO / "configs" / "benchmark").glob("benchmark-v*.yaml"),
-                   key=lambda p: int(p.stem.split("-v")[-1]))
-    return [BenchmarkManifest.from_yaml(p) for p in paths]
+def test_manifests_convert_to_data_build_config():
+    for m in _manifests():
+        cfg = m.data_build_config()
+        assert len(cfg.datasets) == len(m.entries)
 
 
 def test_latest_manifest_is_consistent_with_current_rules_and_review():

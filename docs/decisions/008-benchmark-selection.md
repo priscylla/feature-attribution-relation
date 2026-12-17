@@ -140,3 +140,30 @@ Screening rules for external candidates:
 **Families.** `koklu-cvs-morphology` covers Pumpkin Seeds (OpenML), Rice and Raisin (UCI): the same research group, image-processing pipeline and morphological features, so the three are analysed as one cluster.
 
 **Result:** draft consolidated benchmark-v4, see [benchmark-v4-draft.md](../datasets/benchmark-v4-draft.md).
+
+## Fifth amendment (2026-12-17): final benchmark-v5
+
+**Decisions by the project lead:**
+- **Creator-defined binary targets.** A binary target defined by the dataset's creators is accepted when it is the original, documented prediction task, not a later benchmark transformation (C1). Example: electrical-grid stability "stable/unstable", provided its continuous source value `stab` is not a predictor; verified, it is not.
+- **Family units.** Pumpkin Seeds, Rice and Raisin (`koklu-cvs-morphology`) count as one dataset family for statistical analysis; all three stay in the experiments.
+- **Diabetic Retinopathy Debrecen (UCI 329) is excluded** (review v13, C10). Its unresolved patient-level dependence violates the splitting and eligibility requirements:
+  - most Messidor images are left/right-eye pairs of one examination;
+  - no patient or image identifiers exist, so the data cannot be split by patient.
+
+  The other checks on this dataset passed: its binary predictors are allowed by ADR-002, and the classifier-derived predictor showed no leakage evidence.
+- **APSFailure** is retained. Its original train/test files come from the same population and may be merged and repartitioned, with the documented caveat that their class quotas differ.
+- **Electrical-grid stability** is retained, with the documented exact collinearity of p1–p4.
+- **No further expansion.** The candidate pool is not expanded, no replacements are sought, and the eligibility criteria are not relaxed.
+
+**Principle (C10):** a dataset whose observations are known to be dependent (same patient, subject, unit or time series) is eligible only if the dependence can be respected by a grouped split. Otherwise it is excluded.
+
+**Result:** `configs/benchmark/benchmark-v5.yaml` (status `final`): **22 datasets, 18 independent dataset-family units**.
+- empirical: 14 datasets = 11 units;
+- artificial: 5 datasets = 4 units;
+- simulated: 3 datasets = 3 units.
+
+benchmark-v1 to v4 are marked `superseded` and kept for the selection history. See [benchmark-v5.md](../datasets/benchmark-v5.md).
+
+**Reproducibility:**
+- The UCI/PMLB screening, the committed screening snapshots and the benchmark verification are package commands: `farel data external`, `farel data snapshot`, `farel data verify`.
+- Both v5 screening runs were made at a clean commit.

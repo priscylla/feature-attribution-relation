@@ -3,8 +3,10 @@
 # Status set to 'provisional' by the project lead (2026-12-17): the candidate pool is being
 # expanded to all active binary OpenML datasets; a new manifest will supersede this one.
 # wilt (40983) has since been excluded (review v3).
+# Superseded on 2026-12-17 by the final benchmark-v5 (kept unchanged otherwise for the
+# selection history).
 manifest_id: benchmark-v1
-status: provisional
+status: superseded
 created_at_utc: '2026-12-17T05:12:01+00:00'
 description: 'Primary benchmark v1: numeric-only, native binary OpenML datasets selected with criteria
   C1-C10 (ADR-008).'

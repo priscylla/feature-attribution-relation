@@ -1,5 +1,7 @@
 # Benchmark v4: consolidated (DRAFT for approval, 2026-12-17)
 
+> **Superseded** by the final [benchmark-v5](benchmark-v5.md) (2026-12-17). The project lead approved v4 in principle; after the final checks (section 6), Diabetic Retinopathy Debrecen was excluded. Kept unchanged otherwise for the selection history.
+
 **Status: draft, not approved.** It consolidates the approved OpenML benchmark (benchmark-v3) with the UCI and PMLB screening (step 2).
 - **Criteria:** C1–C10 with C5 = n ≥ 500 and size-banded C6, unchanged across repositories.
 - **Independence from outcomes:** selection used no model performance or attribution agreement.

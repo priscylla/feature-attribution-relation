@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1, milestones M0–M2 complete**; benchmark finalisation in progress (latest: consolidated benchmark-v4, [docs/datasets/benchmark-v4-draft.md](docs/datasets/benchmark-v4-draft.md)). Models, attributions and agreement metrics come in M3–M6 (M3 awaits approval).
+Status: **Phase 1, milestones M0–M2 complete.** The final benchmark is benchmark-v5: 22 datasets, 18 independent dataset-family units ([docs/datasets/benchmark-v5.md](docs/datasets/benchmark-v5.md), manifest `configs/benchmark/benchmark-v5.yaml`). Models, attributions and agreement metrics come in M3–M6; M3 awaits approval of its decisions.
 
 ## Setup
 
@@ -24,9 +24,17 @@ uv run farel data build --config configs/smoke/data.yaml
 # Candidate dataset inventory (metadata tiers 1-2); add --tier3 to download data
 uv run farel data inventory --config configs/datasets/discovery.yaml
 
-# Benchmark manifest from a reviewed tier-3 inventory; integrity check of artifacts
-uv run farel data manifest --inventory <dir> --out <file> --id <id> --max-train 100000
+# UCI/PMLB screening against the OpenML inventory (same criteria, review and rules)
+uv run farel data external --inventory <inventory dir> --out <dir>
+
+# Benchmark manifest from the reviewed screenings; committed snapshot; verification
+uv run farel data manifest --inventory <dir> --external <dir>/external_screening.csv \
+  --out <file> --id <id> --max-train 100000 [--final]
+uv run farel data snapshot --inventory <dir> --external <csv> --prefix docs/datasets/<id> --manifest <file>
+uv run farel data verify --manifest configs/benchmark/benchmark-v5.yaml
 uv run farel store verify
+
+# Full reproduction of the final benchmark: docs/datasets/benchmark-v5.md, section 7
 ```
 
 Artifacts go to `artifacts/<stage>/<artifact_id>/`. Each artifact is immutable, written atomically, and has a `_COMPLETE.json` marker recording its config, parent IDs, environment and timing. A rerun reuses complete artifacts.

@@ -1,5 +1,7 @@
 # Benchmark v1 (final, 2026-12-17)
 
+> **Superseded** by the final [benchmark-v5](benchmark-v5.md) (2026-12-17). Kept unchanged for the selection history.
+
 The primary benchmark of the project. Decisions: [ADR-008](../decisions/008-benchmark-selection.md). This supersedes the proposal in [inventory-review.md](inventory-review.md).
 
 | Artifact | Path |

@@ -1,5 +1,7 @@
 # Benchmark v2 (DRAFT for approval, 2026-12-17)
 
+> **Superseded** by the final [benchmark-v5](benchmark-v5.md) (2026-12-17). Kept unchanged for the selection history.
+
 **Status: draft, not approved.** Successor to the provisional benchmark-v1. Selection policy: ADR-008 and its amendment. Selection used no model performance or attribution agreement.
 
 | Artifact | Path |

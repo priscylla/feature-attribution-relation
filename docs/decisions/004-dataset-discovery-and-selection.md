@@ -1,6 +1,7 @@
 # ADR-004: Dataset discovery and selection
 
 - Status: Accepted for infrastructure; inclusion criteria and final inventory **pending approval**
+- Status update (2026-12-17): inclusion criteria approved in [ADR-008](008-benchmark-selection.md); final benchmark-v5 approved (ADR-008, fifth amendment)
 - Date: 2026-12-16
 - Decided by: project lead
 

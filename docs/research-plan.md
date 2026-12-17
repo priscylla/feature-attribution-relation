@@ -61,7 +61,7 @@ Phase 1 builds and validates the framework and ends with a small reproducible pi
 |---|---|---|
 | M0 | Project setup, decision log, agent guidelines | Done |
 | M1 | Configuration, hashing/IDs, seeding, artifact store | Done |
-| M2 | Data layer: discovery and inventory, typing, eligibility, dedup, dataset rules, label mapping, splits, nested explanation subsets, preprocessing | Done; inventory and criteria under review ([datasets/inventory-review.md](datasets/inventory-review.md)) |
+| M2 | Data layer: discovery and inventory, typing, eligibility, dedup, dataset rules, label mapping, splits, nested explanation subsets, preprocessing | Done; final benchmark-v5 approved ([datasets/benchmark-v5.md](datasets/benchmark-v5.md)) |
 | M3 | Models (architectures designed for attribution-method compatibility, ADR-010), training, checkpoint schedule (including step 0), prediction records (instance ID, true label, logit, p1, threshold, predicted label) | Next (decisions pending approval) |
 | M4 | Global evaluation (ROC-AUC primary; log-loss, Brier, ECE kept for later) on the full test set and the explanation subset; instance-level derived quantities (confidence, p_true, correctness); subgroup-sufficiency assessment for correct/incorrect predictions and for class membership | Planned |
 | M5 | Unified attribution interface with library adapters (ADR-010): Captum (Saliency, Input × Gradient, Integrated Gradients, SmoothGrad, GradientSHAP, DeepLIFT, Guided Backpropagation, Occlusion), `lime` (LIME), `shap` (KernelSHAP); pinned versions; full signed attribution vectors stored per run; primary target the positive-class logit, probability-based attribution as a sensitivity analysis | Planned (method configuration pending approval) |
@@ -75,8 +75,9 @@ Scope effects on the plan: no faithfulness stage and no meta-feature module. M5 
 - model output head (single logit with BCE recommended) and architectures, subject to the attribution-compatibility constraints of ADR-010;
 - checkpoint schedule (including step 0);
 - classification threshold (0.5 vs validation-optimised);
-- whether to include a linear baseline model;
-- handling of duplicate instances in the split stage (benchmark-v1.md, open question 2).
+- whether to include a linear baseline model.
+
+(Handling of duplicate instances is decided: grouped splits keep identical feature vectors in one partition, ADR-008 amendment.)
 
 **Decisions open before M5/M6** (to be presented for approval):
 - attribution targets, baselines, background samples, perturbations, sampling budgets and numerical validation (ADR-010);
@@ -84,6 +85,6 @@ Scope effects on the plan: no faithfulness stage and no meta-feature module. M5 
 
 **Already decided:** primary attribution target is the positive-class logit, with probability-based attribution as a sensitivity analysis (ADR-010); provisional training cap of 100,000 rows (ADR-008); no dedicated model-complexity analysis, only basic architecture and training metadata (ADR-006).
 
-**Benchmark:** criteria C1–C10 approved (ADR-008), with C5 lowered to n ≥ 500 and C6 size-banded (amendments). benchmark-v1 is provisional and draft benchmark-v2 is superseded. **benchmark-v3** (OpenML: 20 datasets, 18 independent units; 12 empirical datasets = 11 units, 5 artificial = 4 units, 3 simulated) was **approved** on 2026-12-17: [datasets/benchmark-v3-draft.md](datasets/benchmark-v3-draft.md). UCI/PMLB screening (step 2) is complete: **draft consolidated benchmark-v4** (23 datasets: 20 OpenML + 3 UCI; 19 independent units; 15 empirical datasets = 12 units, 5 artificial = 4, 3 simulated) awaits approval: [datasets/benchmark-v4-draft.md](datasets/benchmark-v4-draft.md).
+**Benchmark (final):** criteria C1–C10 approved (ADR-008), with C5 lowered to n ≥ 500 and C6 size-banded (amendments). **benchmark-v5** was approved on 2026-12-17 as the final benchmark: 22 datasets (20 OpenML + 2 UCI; PMLB screened, none eligible), forming 18 independent dataset-family units (14 empirical datasets = 11 units, 5 artificial = 4, 3 simulated = 3). See [datasets/benchmark-v5.md](datasets/benchmark-v5.md). benchmark-v1 to v4 are superseded and kept for the selection history. Experiments read `configs/benchmark/benchmark-v5.yaml`.
 
 **M3 proposal:** [proposals/m3-models-and-training.md](proposals/m3-models-and-training.md) (awaiting approval; not implemented).

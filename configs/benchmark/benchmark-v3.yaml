@@ -2,8 +2,10 @@
 # Changes require a new manifest id and project-lead approval.
 # Approved by the project lead on 2026-12-17 as the OpenML benchmark (20 datasets, 18
 # independent units). A consolidated benchmark including UCI/PMLB will supersede it.
+# Superseded on 2026-12-17 by the final consolidated benchmark-v5 (OpenML + UCI); kept
+# unchanged otherwise for the selection history.
 manifest_id: benchmark-v3
-status: final
+status: superseded
 created_at_utc: '2026-12-17T16:49:28+00:00'
 description: 'Successor to benchmark-v1/v2 (DRAFT, pending approval): OpenML screening with C5 n >= 500
   and size-banded C6 (ADR-008 amendments). UCI/PMLB screening (step 2) not yet included.'

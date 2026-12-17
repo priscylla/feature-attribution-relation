@@ -1,5 +1,7 @@
 # Benchmark v3 (APPROVED 2026-12-17): OpenML screening
 
+> **Superseded** by the final [benchmark-v5](benchmark-v5.md) (2026-12-17). Kept unchanged for the selection history.
+
 **Status: approved by the project lead as the OpenML benchmark** (manifest status `final`). It supersedes the unapproved draft benchmark-v2. Phishing_Legitimate_full is excluded (C2: ternary rule outcomes are categorical; review v9).
 - **Scope:** OpenML candidates only. UCI and PMLB screening (step 2) awaits authorisation.
 - **Criteria:** ADR-008 with its second amendment (C5: n ≥ 500) and third amendment (size-banded C6).
