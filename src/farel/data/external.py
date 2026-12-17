@@ -379,6 +379,7 @@ def screen_external(
     thresholds: Any,
     progress: Callable[[str], None] | None = None,
     overrides: Any = None,
+    rules: Any = None,
 ) -> pd.DataFrame:
     """Screen external candidates; returns one row per candidate with status and reasons.
 
@@ -444,7 +445,11 @@ def screen_external(
         try:
             from farel.data.target import encode_binary_target
 
-            _, _, tinfo = encode_binary_target(y_raw)
+            rule = rules.for_dataset(key) if rules is not None else None
+            doc = rule.positive_class if rule is not None else None
+            _, _, tinfo = encode_binary_target(
+                y_raw, documented_positive=doc.label if doc else None,
+                documented_source=doc.source if doc else None)
             out["positive_label"], out["positive_rule"] = tinfo["positive_label"], tinfo["rule"]
         except ValueError:
             pass

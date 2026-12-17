@@ -6,7 +6,7 @@
 # - unresolved_conventions: suspected, undocumented conventions -> exclude.
 # Increment rules_version on every change. A dataset's own entry is part of its
 # artifact identity.
-rules_version: 7
+rules_version: 8
 rules:
   - dataset_key: openml-1120   # MagicTelescope
     positive_class:
@@ -86,3 +86,9 @@ rules:
           special values. Treating them as missing would be an undocumented
           assumption.
         action: exclude
+  - dataset_key: uci-329   # Diabetic Retinopathy Debrecen
+    positive_class:
+      label: "1"
+      source: >-
+        UCI dataset 329 attribute information: "19) Class label. 1 = contains signs
+        of DR (Accumulative label for the Messidor classes 1, 2, 3), 0 = no signs of DR."
