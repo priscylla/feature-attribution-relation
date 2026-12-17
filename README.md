@@ -1,6 +1,8 @@
 # feature-attribution-relation
 
-Framework for studying whether, when and why better-performing models show greater agreement among feature-attribution methods. It covers tabular binary classification, at the model level (global) and the instance level (local). Scope: RQ1–RQ3 (see ADR-006).
+Framework for studying whether, when and why better-performing models show greater agreement among feature-attribution methods. It covers tabular binary classification, at the model level (global) and the instance level (local).
+
+Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
 Status: **Phase 1, milestones M0–M2** (infrastructure, configuration and storage, data layer). Models, attributions and agreement metrics come in M3–M6.
 
@@ -35,7 +37,7 @@ src/farel/
   data/          sources (OpenML, synthetic), feature typing, eligibility, discovery,
                  dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
 configs/         datasets/ (discovery pool, TabZilla list, feature overrides, dataset rules), smoke/
-docs/decisions/  decision log (ADRs)
+docs/            research-plan.md, decisions/ (ADRs), datasets/ (inventory snapshots and reviews)
 tests/           unit/, property/, integration/
 ```
 

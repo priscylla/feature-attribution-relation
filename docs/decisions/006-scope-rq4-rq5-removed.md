@@ -23,3 +23,18 @@ The original design had five research questions. RQ4 (mechanisms: dataset proper
 - **No claims about faithfulness or explanation quality.** Attribution agreement is reported as agreement only. The paper must state explicitly that agreement does not imply faithfulness and that this question is out of scope.
 - **Fewer pipeline stages:** no faithfulness stage (perturbation/deletion curves) is needed.
 - **Open recommendation (decision pending, project lead):** even without RQ4, near-linear models make gradient-based methods agree almost by construction, and early checkpoints are close to linear. Agreement could therefore rise with performance for reasons unrelated to performance itself, which threatens the interpretation of RQ1/RQ2. The recommendation is to log cheap per-checkpoint model-complexity proxies (e.g. weight norms, fraction of active ReLU units, R² of a linear surrogate) as **control variables**, not as a research question. To be decided before M3 (models and checkpointing).
+
+## Amendment (2026-12-17, project lead scope update)
+The project lead restated the scope. Where this amendment differs from the sections above, it takes precedence.
+
+- **Research questions (authoritative wording):**
+  - **RQ1 Global relationship and generalizability:** Is predictive model performance associated with attribution agreement across datasets, model architectures, and attribution methods?
+  - **RQ2 Robustness:** Does the global relationship persist independently of training progression and the mechanism used to vary predictive performance?
+  - **RQ3 Local relationship:** How are predicted probabilities, prediction confidence, and prediction correctness associated with attribution agreement at the individual-instance level?
+
+  (Predicted classes are no longer named in RQ3. Prediction records still store predicted labels, which prediction correctness requires.)
+- **Experiment identifiers are preserved:** E7 and E8 are removed from the active roadmap but their IDs are not reused. E1–E6 and E9 are retained.
+- **Not implemented:** dataset meta-feature extraction for agreement-correlation analyses; explanation faithfulness or robustness metrics.
+- **Dataset metadata** continues to be preserved for benchmark selection, characterisation and reproducibility.
+- **Synthetic data generation** is retained for framework validation **and for relevant controlled experiments** (each designed and approved with the experiment it serves). This replaces the narrower statement above.
+- Validated M0–M2 components are kept without restructuring. The research plan is maintained in [docs/research-plan.md](../research-plan.md).
