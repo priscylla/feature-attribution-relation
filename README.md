@@ -36,6 +36,7 @@ uv run farel store verify
 
 # M3: train an experiment (dataset x model x seed), summarise it, check bitwise reproducibility
 uv run farel train --config configs/pilot/m3.yaml
+uv run farel runs select --config configs/pilot/m3.yaml   # (re)apply the selection rule, no training
 uv run farel runs report --config configs/pilot/m3.yaml --out reports/generated/m3-pilot
 uv run farel runs check-repro --config configs/pilot/m3.yaml
 

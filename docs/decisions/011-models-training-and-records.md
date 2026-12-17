@@ -1,6 +1,6 @@
 # ADR-011: Models, training, checkpoints and prediction records (M3)
 
-- Status: Accepted (the 10,000-step budget is provisional until the pilot review)
+- Status: Accepted; amended 2026-12-17 (final protocol after the pilot: budget confirmed, tolerance-based selection)
 - Date: 2026-12-17
 - Decided by: project lead, who approved decisions D1–D10 of [the M3 proposal, revision 3](../proposals/m3-models-and-training.md) and the additional requirements below. The engineering choices are routine and reversible, and are documented here.
 
@@ -61,3 +61,40 @@
 
 - Prediction records and checkpoints for the full benchmark are estimated at about 2 GB (proposal, D9).
 - The cross-platform agreement of results (laptop vs HPC) is untested until an HPC run exists. Results are recorded with their platform.
+
+## Amendment (2026-12-17): final M3 protocol, decided after the pilot
+
+The project lead approved the M3 implementation and the following decisions (evidence: [docs/pilot/m3-pilot.md](../pilot/m3-pilot.md)).
+
+**Training budget.** **10,000 optimisation steps confirmed**; all 30 checkpoints, including the initialisation, are retained. No stronger regularisation, and no change to the architectures.
+
+**Model selection (replaces D5's tie rule as the primary rule):**
+
+| Role | Rule |
+|---|---|
+| **Primary** | The *earliest* post-initialisation checkpoint whose validation ROC-AUC is within an **absolute tolerance of 0.001** of the maximum validation ROC-AUC (over steps ≥ 1). The tolerance is a practical rule that removes arbitrary choices on flat plateaus; **it does not assert statistical equivalence** of the checkpoints. |
+| Sensitivity analysis | The checkpoint with minimum validation log-loss (steps ≥ 1). |
+| Reference | The exact maximum-validation-ROC-AUC checkpoint (ties: earliest). |
+
+**Implementation:**
+- `CheckpointSelectionRule` (metric `val_roc_auc`, tolerance 0.001, min_step 1) is part of the experiment configuration.
+- The new stage **`selections`** (version 1, parent: the run) derives all three checkpoints from the run's stored validation metrics and writes `selection.json`.
+- Changing the rule therefore never retrains. The 24 pilot and probe runs were reselected without retraining.
+- **Commands:** `farel runs select` (never trains); `farel train` also writes the selections.
+- **Run metadata.** The `selection` block in each run's `run.json` and the `selected_step` in its marker are the **exact-maximum reference** and the minimum-loss step, written at training time. Run artifacts are unchanged, and `RUN_STAGE_VERSION` stays 1. **The primary selection is read from the `selections` stage.**
+
+**Prediction-level analysis preparation (for M4):**
+- The original float32 logits are preserved.
+- `farel.models.probability` derives, in float64:
+  - the positive-class logit;
+  - the absolute logit |z|;
+  - the signed true-class logit (2y − 1)·z, which is monotone in p_true and positive exactly when p_true > 0.5;
+  - log p_true;
+  - stable probabilities;
+  - a saturation flag: float64 confidence is exactly 1.0 for |z| ≥ 36.7368.
+- Rank-based analyses must account for probability saturation, for example by ranking on logit-scale quantities, where probabilities tie at 0 or 1.
+- **Deferred to M4:** probability calibration and the final statistical analysis protocol.
+
+**Quarantined artifacts:** the 12 legacy smoke-test artifacts stay in `artifacts/.quarantine/` until the project lead confirms their deletion.
+
+**Status:** M3 is closed. M4 requires the project lead's approval of its methodological decisions.

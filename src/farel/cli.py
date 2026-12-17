@@ -7,6 +7,7 @@
     farel data snapshot   --inventory DIR [--external CSV] --prefix PATH [--manifest FILE]
     farel data verify     --manifest FILE [--out CSV]
     farel train           --config configs/pilot/m3.yaml
+    farel runs select     --config FILE
     farel runs report     --config FILE --out DIR
     farel runs check-repro --config FILE [--sample K]
     farel store verify    [--store artifacts] [--stage STAGE ...]
@@ -262,6 +263,22 @@ def _cmd_train(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_runs_select(args: argparse.Namespace) -> int:
+    from farel.models.experiment import select_experiment
+    from farel.models.selection import load_selection
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    runs = select_experiment(cfg, store, cache, overrides, rules)
+    for r in runs.itertuples():
+        sel = load_selection(store, r.selection_id)
+        steps = {k: (sel[k] or {}).get("step") for k in ("primary", "max_val_roc_auc",
+                                                          "min_val_loss")}
+        print(f"{r.run_id}: {steps}")
+    print(f"{len(runs)} runs; {int(runs.selection_created.sum())} new selection artifacts "
+          f"(rule: tolerance {cfg.selection.tolerance})")
+    return 0
+
+
 def _cmd_runs_report(args: argparse.Namespace) -> int:
     import pandas as pd
 
@@ -275,14 +292,14 @@ def _cmd_runs_report(args: argparse.Namespace) -> int:
     if missing:
         print(f"{len(missing)} runs not trained yet (run `farel train` first): {missing[:5]}")
         return 1
-    summary = pd.DataFrame([run_summary(store, r) for r in runs.run_id])
+    summary = pd.DataFrame([run_summary(store, r, cfg.selection) for r in runs.run_id])
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     summary.to_csv(out / "run_summary.csv", index=False)
     learning_curves(store, list(runs.run_id)).to_csv(out / "learning_curves.csv", index=False)
-    cols = ["dataset_key", "model", "seed", "final_epochs", "train_loss_final",
-            "train_loss_rel_drop_half_to_final", "selected_step", "selected_epochs",
-            "val_roc_auc_selected", "val_roc_auc_final", "runtime_s", "artifact_mb"]
+    cols = ["dataset_key", "model", "seed", "final_epochs", "train_loss_rel_drop_half_to_final",
+            "primary_step", "primary_val_roc_auc", "primary_val_loss", "max_auc_step",
+            "min_loss_step", "runtime_s", "artifact_mb"]
     print(summary[cols].to_string(index=False))
     print(f"Report written to {out}")
     return 0
@@ -411,6 +428,9 @@ def main(argv: list[str] | None = None) -> int:
     _exp_args(rep)
     rep.add_argument("--out", required=True)
     rep.set_defaults(func=_cmd_runs_report)
+    sel = runs.add_parser("select", help="apply the selection rule to trained runs (no training)")
+    _exp_args(sel)
+    sel.set_defaults(func=_cmd_runs_select)
     repro = runs.add_parser("check-repro", help="retrain in a scratch store; compare all files")
     _exp_args(repro)
     repro.add_argument("--sample", type=int, default=None, help="first K runs only")

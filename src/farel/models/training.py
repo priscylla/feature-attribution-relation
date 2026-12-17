@@ -8,7 +8,9 @@ A run trains one model with one seed on one prepared dataset and writes::
         metrics.parquet       per checkpoint: step, examples_seen, epochs, train/val loss and
                               ROC-AUC, validation balanced-accuracy threshold
         minibatch_loss.parquet  every optimisation step: step, examples_seen, epochs, loss
-        run.json              specification, architecture, seeds, counts, selection
+        run.json              specification, architecture, seeds, counts, and the exact
+                              maximum-validation-ROC-AUC and minimum-validation-loss steps
+                              (references; the primary selection is the `selections` stage)
 
 Data files contain no wall-clock values and are bitwise reproducible on the same
 platform and library versions; timing and memory are kept in the marker summary.

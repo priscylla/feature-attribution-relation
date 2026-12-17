@@ -198,12 +198,61 @@ def test_experiment_driver_report_and_reproducibility_check(tmp_path, store):
     first = run_experiment(cfg, *args)
     assert first.created.all() and list(first.run_id) == list(planned.run_id)
     assert not run_experiment(cfg, *args).created.any()  # complete runs are reused
+    assert first.selection_id.notna().all()
     summary = run_summary(store, first.run_id.iloc[1])
     assert summary["final_step"] == TRAIN.max_steps and summary["all_losses_finite"]
-    assert summary["selected_step"] >= 1
+    assert 1 <= summary["primary_step"] <= summary["max_auc_step"]
+    assert summary["min_loss_step"] >= 1
+    assert 0.0 <= summary["final_val_frac_saturated"] <= 1.0
     curves = learning_curves(store, list(first.run_id))
     assert len(curves) == 4 * len(load_run_info(store, first.run_id.iloc[0])["checkpoint_steps"])
     check = check_reproducibility(cfg, store, ArtifactStore(tmp_path / "scratch"),
                                   tmp_path / "cache", FeatureOverrides(),
                                   DatasetRules(rules_version=0), sample=2)
     assert list(check.status) == ["identical", "identical"]
+
+
+def test_selection_stage_reselects_without_retraining(tmp_path, store, prepared):
+    import yaml
+
+    from farel.data.feature_types import FeatureOverrides
+    from farel.data.rules import DatasetRules
+    from farel.models.experiment import ExperimentConfig, select_experiment
+    from farel.models.selection import (
+        SELECTION_STAGE,
+        compute_selection,
+        load_selection,
+        select_run,
+        selection_id_for,
+    )
+    from farel.models.specs import CheckpointSelectionRule
+
+    rid = train_run(store, prepared.prepared_id, prepared.dataset_key, _spec())
+    run_files = store.marker(RUN_STAGE, rid)["files"]
+    default, loose = CheckpointSelectionRule(), CheckpointSelectionRule(tolerance=0.05)
+    a, b = select_run(store, rid, default), select_run(store, rid, loose)
+    assert a != b and a == selection_id_for(rid, default)
+    assert select_run(store, rid, default) == a  # reused
+    assert store.marker(RUN_STAGE, rid)["files"] == run_files  # run untouched
+    sa, sb = load_selection(store, a), load_selection(store, b)
+    assert sa["primary"]["step"] <= sa["max_val_roc_auc"]["step"]
+    assert sb["primary"]["step"] <= sa["primary"]["step"]  # wider tolerance: not later
+    assert sa["primary"]["step"] in sa["steps_within_tolerance"]
+    assert sa["max_val_roc_auc"]["step"] == load_run_info(store, rid)["selection"]["selected_step"]
+    assert sa["min_val_loss"]["step"] == load_run_info(store, rid)["selection"]["min_val_loss_step"]
+    assert sa == load_selection(store, a) and "not statistical equivalence" in sa["rule_note"]
+    assert compute_selection(load_metrics(store, rid), default)["primary"] == sa["primary"]
+
+    data_cfg = tmp_path / "data.yaml"
+    data_cfg.write_text(yaml.safe_dump(DATA.model_dump(mode="json")))
+    cfg = ExperimentConfig(name="t", data_config=str(data_cfg), models=(MLPSpec(hidden=(16, 16)),),
+                           training=TRAIN, seeds=(0,))
+    out = select_experiment(cfg, store, tmp_path / "cache", FeatureOverrides(),
+                            DatasetRules(rules_version=0))
+    assert list(out.selection_id) == [a] and not out.selection_created.any()
+    assert store.list_ids(RUN_STAGE) == [rid]  # selection never trains
+    missing = cfg.model_copy(update={"seeds": (5,)})
+    with pytest.raises(ValueError, match="not trained"):
+        select_experiment(missing, store, tmp_path / "cache", FeatureOverrides(),
+                          DatasetRules(rules_version=0))
+    assert len(store.list_ids(SELECTION_STAGE)) == 2

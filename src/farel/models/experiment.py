@@ -14,7 +14,14 @@ from farel.data.feature_types import FeatureOverrides
 from farel.data.manifest import BenchmarkManifest
 from farel.data.pipeline import DataBuildConfig, build_data, dataset_key
 from farel.data.rules import DatasetRules
-from farel.models.specs import AttributionCheckpointSchedule, ModelSpec, RunSpec, TrainingConfig
+from farel.models.selection import SELECTION_STAGE, select_run, selection_id_for
+from farel.models.specs import (
+    AttributionCheckpointSchedule,
+    CheckpointSelectionRule,
+    ModelSpec,
+    RunSpec,
+    TrainingConfig,
+)
 from farel.models.training import RUN_STAGE, run_id_for, train_run
 from farel.storage import ArtifactStore
 
@@ -33,6 +40,7 @@ class ExperimentConfig(FrozenConfig):
     models: tuple[ModelSpec, ...] = Field(min_length=1)
     training: TrainingConfig = TrainingConfig()
     seeds: tuple[int, ...] = Field(min_length=1)
+    selection: CheckpointSelectionRule = CheckpointSelectionRule()
     attribution_checkpoints: AttributionCheckpointSchedule = AttributionCheckpointSchedule()
 
     @model_validator(mode="after")
@@ -105,7 +113,28 @@ def run_experiment(
         assert run_id == r.run_id
         created.append(not done)
         log(f"{'trained' if not done else 'reused '} {run_id}")
-    return runs.assign(created=created)
+    runs = runs.assign(created=created)
+    return runs.assign(selection_id=[select_run(store, r, cfg.selection) for r in runs.run_id])
+
+
+def select_experiment(
+    cfg: ExperimentConfig,
+    store: ArtifactStore,
+    cache_dir: Path,
+    overrides: FeatureOverrides,
+    rules: DatasetRules,
+) -> pd.DataFrame:
+    """Apply the experiment's selection rule to its existing runs (never trains)."""
+    runs, _ = planned_runs(cfg, store, cache_dir, overrides, rules)
+    missing = [r for r in runs.run_id if not store.is_complete(RUN_STAGE, r)]
+    if missing:
+        raise ValueError(f"{len(missing)} runs not trained yet: {missing[:3]}")
+    created, ids = [], []
+    for r in runs.run_id:
+        sid = selection_id_for(r, cfg.selection)
+        created.append(not store.is_complete(SELECTION_STAGE, sid))
+        ids.append(select_run(store, r, cfg.selection))
+    return runs.assign(selection_id=ids, selection_created=created)
 
 
 def load_experiment(path: str | Path) -> ExperimentConfig:

@@ -6,6 +6,8 @@
 
 All runs use AdamW (learning rate 1e-3, weight decay 1e-4), batch min(256, n_train), the **provisional 10,000-step budget** and 30 checkpoints (step 0 + 29 log-spaced steps).
 
+**Outcome (project lead, 2026-12-17):** the 10,000-step budget is confirmed; selection is revised to the earliest checkpoint within 0.001 of the maximum validation ROC-AUC, with the minimum-validation-loss checkpoint as a sensitivity analysis (section 6); M3 is closed.
+
 **Only training and validation quantities are reported.** M3 computes no test-partition metric, and nothing here was used to change any configuration. Logistic regression is reported separately from the MLP as the linear reference.
 
 **Platform:** Apple M5 (arm64), macOS 26.5, Python 3.12, torch 2.16.0 (CPU, one thread per run, deterministic algorithms).
@@ -102,7 +104,7 @@ Ranges over seeds. "Train-loss drop" is the relative decrease of the full-traini
 
   Training is not a bottleneck. Interrupted runs are cheap to restart, so mid-run resumption is not needed. **Attribution (M5) remains the dominant cost.**
 
-## 4. Decisions for the project lead
+## 4. Decisions for the project lead (resolved 2026-12-17; see section 6)
 
 1. **Training budget (provisional 10,000 steps).** *Recommendation: confirm 10,000 steps.* The budget captures the validation peak and the subsequent overfitting on every dataset tested. For logistic regression, the training loss levels off. For the MLPs, it does not level off because they memorise the data, and more steps would only lengthen overfitting. The hybrid budget (max(10,000 steps, 50 epochs)) is not needed: the largest datasets peak at 2–17 epochs.
 2. **Selection and overconfidence (RQ3).** The approved rule (maximum validation ROC-AUC among steps ≥ 1) can select checkpoints on flat plateaus where the MLPs are severely overconfident. Options:
@@ -123,3 +125,62 @@ Ranges over seeds. "Train-loss drop" is the relative decrease of the full-traini
 - No test-partition quantities were computed. Correctness, calibration and test performance belong to M4.
 
 Raw outputs (uncommitted): `reports/generated/m3-pilot/` and `reports/generated/m3-probe/` (run summaries, learning curves, reproducibility tables) and `reports/generated/m3-logit-magnitudes.csv`.
+
+## 6. Revised selection rule (approved 2026-12-17) and its effect
+
+**Decisions:**
+- **Budget:** 10,000 optimisation steps confirmed; all 30 checkpoints, including the initialisation, are retained.
+- **Model:** no stronger regularisation; architectures unchanged.
+- **Primary selection:** the *earliest* post-initialisation checkpoint whose validation ROC-AUC is within an absolute **0.001** of the maximum. The tolerance is a practical rule that removes arbitrary choices on flat plateaus; **it does not assert statistical equivalence**.
+- **Sensitivity analysis:** the checkpoint with minimum validation log-loss.
+- **Reference:** the exact maximum-validation-ROC-AUC checkpoint is preserved.
+- **Implementation:** the new stage `selections` derives the selection from the stored validation metrics. The 24 existing runs were reselected **without retraining**: run artifacts are unchanged, and the run count stayed at 24.
+
+**Effect on the 24 pilot and probe runs** (validation only; bold = primary selection):
+- *Saturated %:* share of validation instances whose float64 confidence is exactly 1.0 (|logit| ≥ 36.74).
+- *|logit| > 10 %:* share with p_true or 1 − p_true below 4.5 × 10⁻⁵.
+
+| Dataset | Model | Seed | Step: exact max → primary (min loss) | Val ROC-AUC: max / primary / min loss | Val loss: max / primary / min loss | Saturated %: max / primary / min loss | \|logit\| > 10 %: primary / min loss |
+|---|---|---|---|---|---|---|---|
+| MagicTelescope | logistic | 0 | 2,807 → **2,807** (10,000) | 0.8438 / **0.8438** / 0.8436 | 0.456 / **0.456** / 0.455 | 0.0 / **0.0** / 0.0 | **0.0** / 0.1 |
+| MagicTelescope | logistic | 1 | 2,043 → **1,083** (10,000) | 0.8444 / **0.8435** / 0.8437 | 0.456 / **0.462** / 0.455 | 0.0 / **0.0** / 0.0 | **0.0** / 0.1 |
+| MagicTelescope | logistic | 2 | 7,279 → **2,807** (10,000) | 0.8440 / **0.8433** / 0.8435 | 0.455 / **0.457** / 0.455 | 0.0 / **0.0** / 0.0 | **0.0** / 0.1 |
+| MagicTelescope | mlp | 0 | 2,043 → **1,487** (2,043) | 0.9329 / **0.9325** / 0.9329 | 0.300 / **0.304** / 0.300 | 0.0 / **0.0** / 0.0 | **0.7** / 1.9 |
+| MagicTelescope | mlp | 1 | 2,043 → **2,043** (2,043) | 0.9339 / **0.9339** / 0.9339 | 0.298 / **0.298** / 0.298 | 0.0 / **0.0** / 0.0 | **1.7** / 1.7 |
+| MagicTelescope | mlp | 2 | 2,807 → **1,487** (2,043) | 0.9315 / **0.9307** / 0.9308 | 0.304 / **0.302** / 0.301 | 0.0 / **0.0** / 0.0 | **1.2** / 2.2 |
+| spambase | logistic | 0 | 10,000 → **2,807** (10,000) | 0.9671 / **0.9670** / 0.9671 | 0.271 / **0.280** / 0.271 | 0.7 / **0.0** / 0.7 | **5.4** / 14.7 |
+| spambase | logistic | 1 | 10,000 → **2,807** (10,000) | 0.9669 / **0.9662** / 0.9669 | 0.272 / **0.282** / 0.272 | 0.5 / **0.0** / 0.5 | **5.5** / 14.4 |
+| spambase | logistic | 2 | 3,857 → **2,043** (10,000) | 0.9674 / **0.9665** / 0.9671 | 0.277 / **0.272** / 0.272 | 0.0 / **0.0** / 0.7 | **4.0** / 14.4 |
+| spambase | mlp | 0 | 418 → **221** (221) | 0.9785 / **0.9780** / 0.9780 | 0.219 / **0.190** / 0.190 | 2.7 / **1.0** / 1.0 | **22.8** / 22.8 |
+| spambase | mlp | 1 | 304 → **221** (304) | 0.9791 / **0.9785** / 0.9791 | 0.189 / **0.192** / 0.189 | 1.6 / **1.0** / 1.6 | **19.9** / 28.1 |
+| spambase | mlp | 2 | 221 → **221** (221) | 0.9791 / **0.9791** / 0.9791 | 0.184 / **0.184** / 0.184 | 1.0 / **1.0** / 1.0 | **21.7** / 21.7 |
+| qsar-biodeg | logistic | 0 | 2,807 → **1,487** (2,807) | 0.9320 / **0.9312** / 0.9320 | 0.317 / **0.332** / 0.317 | 0.0 / **0.0** / 0.0 | **0.0** / 1.9 |
+| qsar-biodeg | logistic | 1 | 3,857 → **1,487** (3,857) | 0.9306 / **0.9299** / 0.9306 | 0.318 / **0.334** / 0.318 | 0.0 / **0.0** / 0.0 | **0.0** / 3.3 |
+| qsar-biodeg | logistic | 2 | 2,807 → **2,043** (3,857) | 0.9300 / **0.9291** / 0.9282 | 0.322 / **0.327** / 0.321 | 0.0 / **0.0** / 0.0 | **0.5** / 2.9 |
+| qsar-biodeg | mlp | 0 | 117 → **117** (117) | 0.9405 / **0.9405** / 0.9405 | 0.295 / **0.295** / 0.295 | 0.0 / **0.0** / 0.0 | **4.3** / 4.3 |
+| qsar-biodeg | mlp | 1 | 1,487 → **1,487** (117) | 0.9457 / **0.9457** / 0.9408 | 0.888 / **0.888** / 0.300 | 19.5 / **19.5** / 0.0 | **69.5** / 5.2 |
+| qsar-biodeg | mlp | 2 | 788 → **788** (117) | 0.9414 / **0.9414** / 0.9398 | 0.709 / **0.709** / 0.299 | 11.0 / **11.0** / 0.0 | **55.2** / 4.3 |
+| Santander | logistic | 0 | 3,857 → **3,857** (7,279) | 0.8586 / **0.8586** / 0.8582 | 0.244 / **0.244** / 0.233 | 0.0 / **0.0** / 0.0 | **0.0** / 0.0 |
+| Santander | mlp | 0 | 788 → **418** (788) | 0.8466 / **0.8458** / 0.8466 | 0.241 / **0.244** / 0.241 | 0.0 / **0.0** / 0.0 | **0.6** / 0.2 |
+| HIGGS | logistic | 0 | 10,000 → **7,279** (10,000) | 0.6836 / **0.6832** / 0.6836 | 0.640 / **0.640** / 0.640 | 0.0 / **0.0** / 0.0 | **0.0** / 0.0 |
+| HIGGS | mlp | 0 | 3,857 → **3,857** (3,857) | 0.7876 / **0.7876** / 0.7876 | 0.557 / **0.557** / 0.557 | 0.0 / **0.0** / 0.0 | **0.0** / 0.0 |
+| madelon | logistic | 0 | 2,043 → **1,083** (85) | 0.5880 / **0.5875** / 0.5532 | 0.935 / **0.868** / 0.707 | 0.0 / **0.0** / 0.0 | **0.0** / 0.0 |
+| madelon | mlp | 0 | 10,000 → **7,279** (24) | 0.6275 / **0.6270** / 0.5968 | 3.854 / **3.552** / 0.679 | 0.2 / **0.0** / 0.0 | **40.0** / 0.0 |
+
+**Summary:**
+- **Selected step:** the primary selection moves to an earlier checkpoint in **16 of 24 runs**. In the other 8, the near-maximum plateau consists of a single checkpoint.
+- **Validation ROC-AUC:** at most **0.00092** lower than the exact maximum (mean 0.0004), by construction within the tolerance.
+- **Validation log-loss:** ranges from 0.30 lower (madelon MLP: 3.85 → 3.55) to 0.017 higher (qsar-biodeg logistic regression).
+- **Saturation:** reduced in several runs. Spambase logistic regression drops from 0.5–0.65% to 0%, and the spambase MLP's share of |logit| > 10 falls from 37% to 23% (seed 0). **The worst cases remain:**
+  - for the qsar-biodeg MLP (seeds 1 and 2), the plateau is a single checkpoint, so the primary selection is unchanged and 11–20% of validation instances stay saturated (55–70% have |logit| > 10);
+  - the madelon MLP still has 40% with |logit| > 10.
+- **Sensitivity checkpoint (minimum validation loss):**
+  - much less saturation where the primary selection saturates most (qsar-biodeg MLP: 0% saturated; madelon MLP: 0% with |logit| > 10);
+  - not saturation-free: up to 1.6% saturated and 28% with |logit| > 10 (spambase MLP);
+  - its validation ROC-AUC is at most 0.005 below the primary selection, except on madelon (0.030 for logistic regression, 0.034 for the MLP).
+- **Agreement between selections:** the exact maximum and the minimum-loss checkpoint coincide in 12 runs; the primary selection and the minimum-loss checkpoint coincide in 5.
+
+**Implications prepared for M4 (decisions deferred to M4):**
+- Original logits are preserved.
+- `farel.models.probability` derives the positive-class logit, the absolute logit, the signed true-class logit (2y − 1)·z and log p_true from logits, and flags saturated confidence. Rank-based analyses can then use logit-scale quantities that keep their order where probabilities tie at 0 or 1.
+- Probability calibration and the final statistical analysis protocol are proposed in the M4 proposal.

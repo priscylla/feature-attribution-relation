@@ -63,19 +63,33 @@ def checkpoint_metrics(z_train: np.ndarray, y_train: np.ndarray,
     }
 
 
-def _argbest(metrics: pd.DataFrame, column: str, maximise: bool) -> int | None:
-    cand = metrics[(metrics["step"] >= 1) & metrics[column].notna()]
+def _argbest(metrics: pd.DataFrame, column: str, maximise: bool, min_step: int = 1) -> int | None:
+    cand = metrics[(metrics["step"] >= min_step) & metrics[column].notna()]
     if cand.empty:
         return None
     best = cand[column].max() if maximise else cand[column].min()
     return int(cand.loc[cand[column] == best, "step"].min())
 
 
-def select_checkpoint(metrics: pd.DataFrame) -> int | None:
-    """Highest validation ROC-AUC among post-initialisation checkpoints; ties: earliest."""
-    return _argbest(metrics, "val_roc_auc", maximise=True)
+def select_checkpoint(metrics: pd.DataFrame, min_step: int = 1) -> int | None:
+    """Exact highest validation ROC-AUC among post-initialisation checkpoints; ties: earliest.
+
+    Kept as a reference; the primary rule is ``select_within_tolerance``.
+    """
+    return _argbest(metrics, "val_roc_auc", maximise=True, min_step=min_step)
 
 
-def min_val_loss_checkpoint(metrics: pd.DataFrame) -> int | None:
-    """Lowest validation log-loss among post-initialisation checkpoints (recorded only)."""
-    return _argbest(metrics, "val_loss", maximise=False)
+def min_val_loss_checkpoint(metrics: pd.DataFrame, min_step: int = 1) -> int | None:
+    """Lowest validation log-loss among post-initialisation checkpoints (sensitivity)."""
+    return _argbest(metrics, "val_loss", maximise=False, min_step=min_step)
+
+
+def select_within_tolerance(metrics: pd.DataFrame, tolerance: float = 0.001,
+                            min_step: int = 1, column: str = "val_roc_auc") -> int | None:
+    """Earliest step >= ``min_step`` with ``column`` >= max - ``tolerance`` (practical rule)."""
+    cand = metrics[(metrics["step"] >= min_step) & metrics[column].notna()]
+    if cand.empty:
+        return None
+    best = cand[column].max()
+    # A tiny slack guards against float rounding at exactly max - tolerance.
+    return int(cand.loc[cand[column] >= best - tolerance - 1e-12, "step"].min())

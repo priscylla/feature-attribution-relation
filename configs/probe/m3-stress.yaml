@@ -17,4 +17,9 @@ training:
   dtype: float32
   num_threads: 1
 seeds: [0]
+# Checkpoint selection (ADR-011 amendment, approved): earliest post-initialisation
+# checkpoint within 0.001 (absolute) of the maximum validation ROC-AUC - a practical rule,
+# not statistical equivalence. The exact maximum-ROC-AUC checkpoint (reference) and the
+# minimum-validation-loss checkpoint (sensitivity analysis) are always recorded.
+selection: {metric: val_roc_auc, tolerance: 0.001, min_step: 1}
 attribution_checkpoints: {kind: all}

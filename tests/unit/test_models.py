@@ -16,8 +16,23 @@ from farel.models.metrics import (
     min_val_loss_checkpoint,
     prior_threshold,
     select_checkpoint,
+    select_within_tolerance,
 )
-from farel.models.probability import bce, confidence, log_p0, log_p1, p0, p1, p_true
+from farel.models.probability import (
+    SATURATION_LOGIT,
+    abs_logit,
+    bce,
+    confidence,
+    confidence_saturated,
+    log_p0,
+    log_p1,
+    log_p_true,
+    p0,
+    p1,
+    p_true,
+    prediction_quantities,
+    true_class_logit,
+)
 from farel.models.schedule import attribution_steps, training_steps
 from farel.models.specs import (
     AttributionCheckpointSchedule,
@@ -160,3 +175,34 @@ def test_experiment_config_validation():
     assert len(specs) == 4 and all(isinstance(s, RunSpec) for s in specs)
     with pytest.raises(ValidationError):
         ExperimentConfig.model_validate({**base, "data_config": "d.yaml", "typo": 1})
+
+
+def test_tolerance_selection_takes_earliest_step_near_the_maximum():
+    m = pd.DataFrame({"step": [0, 1, 5, 10, 20, 40],
+                      "val_roc_auc": [0.99, 0.70, 0.8995, 0.9000, 0.9004, 0.8990],
+                      "val_loss": [0.1, 0.6, 0.4, 0.3, 0.5, 0.9]})
+    assert select_checkpoint(m) == 20  # exact maximum (reference)
+    assert select_within_tolerance(m, 0.001) == 5  # earliest within 0.001 of 0.9004
+    assert select_within_tolerance(m, 0.0) == 20
+    assert select_within_tolerance(m, 1.0) == 1  # never the initialisation
+    assert select_within_tolerance(m[m.step == 0]) is None
+    edge = pd.DataFrame({"step": [1, 2], "val_roc_auc": [0.899, 0.900]})
+    assert select_within_tolerance(edge, 0.001) == 1  # exactly at the boundary counts
+
+
+def test_logit_scale_quantities_for_m4():
+    z = np.array([-50.0, -2.0, 0.0, 3.0, 40.0])
+    y = np.array([0, 1, 1, 1, 0])
+    np.testing.assert_array_equal(true_class_logit(z, y), [50.0, -2.0, 0.0, 3.0, -40.0])
+    np.testing.assert_array_equal(abs_logit(z), np.abs(z))
+    ok = np.abs(z) < 30  # where p_true is not rounded to 1.0, both computations agree
+    np.testing.assert_allclose(log_p_true(z, y)[ok], np.log(p_true(z, y))[ok], rtol=1e-12)
+    assert log_p_true(z, y)[0] < 0.0 == np.log(p_true(z, y))[0]  # stable where p_true == 1.0
+    assert np.isfinite(log_p_true(np.array([1e4]), np.array([0]))).all()
+    # Saturation: confidence is exactly 1.0 beyond the float64 limit; logits keep the order.
+    np.testing.assert_array_equal(confidence_saturated(z), [True, False, False, False, True])
+    assert confidence(np.array([SATURATION_LOGIT]))[0] == 1.0
+    assert confidence(np.array([np.nextafter(SATURATION_LOGIT, 0)]))[0] < 1.0
+    q = prediction_quantities(z, y)
+    assert set(q) >= {"logit", "abs_logit", "true_class_logit", "p_true", "confidence_saturated"}
+    assert (np.sign(q["true_class_logit"]) == np.sign(q["p_true"] - 0.5)).all()

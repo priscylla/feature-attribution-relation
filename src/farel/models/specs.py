@@ -95,3 +95,19 @@ class AttributionCheckpointSchedule(FrozenConfig):
         if self.kind == "log_subset" and self.n_points is None:
             raise ValueError("log_subset attribution schedule needs n_points")
         return self
+
+
+class CheckpointSelectionRule(FrozenConfig):
+    """Checkpoint selection from stored validation metrics (ADR-011, amendment).
+
+    Primary: the *earliest* checkpoint with step >= ``min_step`` whose validation
+    ROC-AUC lies within ``tolerance`` (absolute) of the maximum validation ROC-AUC over
+    those checkpoints. The tolerance is a practical rule that removes arbitrary choices
+    on flat plateaus; it does **not** assert statistical equivalence. The exact
+    maximum-ROC-AUC checkpoint and the minimum-validation-log-loss checkpoint
+    (sensitivity analysis) are always recorded as well.
+    """
+
+    metric: Literal["val_roc_auc"] = "val_roc_auc"
+    tolerance: float = Field(default=0.001, ge=0)
+    min_step: int = Field(default=1, ge=1, description="Step 0 (initialisation) is excluded")
