@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 10
+review_version: 11
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -1021,6 +1021,14 @@ decisions:
   evidence: The file is sorted by class (runs-test z strongly negative); rows are independent records
     and the stratified random split removes the ordering. Area (pixels within the raisin boundary) is
     unique per row because it is a continuous-scale count.
+- dataset_key: pmlb-irish
+  decision: exclude
+  criteria:
+  - C2
+  reason: Categorical predictors (sex, type of school) stored as integer codes.
+  evidence: 'Irish educational transitions data: Type_school (secondary / vocational / primary terminal
+    leaver) and Sex are categorical attributes; the OpenML version (openml-451) types them as nominal
+    (excluded at tier 2 for categorical predictors); tier-3 typing flags Type_school.'
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude
