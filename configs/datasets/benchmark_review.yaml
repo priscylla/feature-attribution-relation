@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 5
+review_version: 6
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -733,6 +733,31 @@ decisions:
   - review_quality:duplicate_rows
   reason: Duplicate rate below the 10% exclusion threshold.
   evidence: 1.0% duplicate rows, no conflicting labels.
+- dataset_key: openml-350
+  decision: exclude
+  criteria:
+  - C10
+  reason: Conflicting records above the 1% threshold (merged overlapping webdata subsets).
+  evidence: 9.2% of rows share features with a differently labelled row; the description states all w[1-8]a
+    web data sets were loaded and joined.
+- dataset_key: openml-351
+  decision: exclude
+  criteria:
+  - C10
+  reason: Duplicate records above the 10% threshold.
+  evidence: 29.7% of rows duplicate an earlier row (features and label); the description states the train,
+    test and 'rest' files were joined.
+- dataset_key: openml-41228
+  decision: exclude
+  criteria:
+  - C1
+  - C2
+  reason: Predictors are categorical player indices and the binary target is derived from a continuous
+    score.
+  evidence: 'Description: ''The fields card_{S,H,D,C}_{...} ... defining which player has a given card'';
+    ''Although the game theoretic value (expressed in the score difference between two teams) constitutes
+    a regression problem ... we viewed this as a classification problem''. (The OpenML Parquet download
+    was truncated at 16 MiB twice; the decision rests on the documentation, not on the data.)'
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude
