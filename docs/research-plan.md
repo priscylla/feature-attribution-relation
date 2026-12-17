@@ -4,12 +4,12 @@ Target venue: ICML 2027. This is the living reference for scope, research questi
 
 ## Objective
 
-Determine whether, when and why better-performing models exhibit greater agreement among feature-attribution methods. The project focuses **exclusively on the relationship between predictive performance and attribution agreement**, studied at two levels:
+Determine **whether, and under what conditions, predictive performance is associated with agreement among feature-attribution methods**, both across models and at the level of individual predictions. The project focuses exclusively on the relationship between predictive performance and attribution agreement, studied at two levels:
 
 - **Global level:** one observation per model state (a trained model or a training checkpoint). Aggregate predictive performance (ROC-AUC primary) against aggregate attribution agreement over a fixed set of evaluation instances.
 - **Local level:** one observation per (model state, instance). The predicted probability of the positive class, prediction confidence, the probability assigned to the true class and prediction correctness, against instance-level attribution agreement.
 
-The *why* is addressed only through the link between the two levels. Global agreement is the average of local agreement, so a global association can arise from **composition** (better models move instances towards prediction regimes with different agreement) or from **within-regime change** (agreement changes at fixed confidence or correctness). This decomposition is associational, not causal.
+The conditions examined are the experimental factors of the roadmap (dataset, architecture, attribution method, training progression, mechanism used to vary performance) and, at the local level, the prediction regime of each instance (probability, confidence, correctness). Global agreement is the average of local agreement, so a global association can arise from **composition** (better models move instances towards prediction regimes with different agreement) or from **within-regime change** (agreement changes at fixed confidence or correctness). Separating the two describes the conditions under which the association holds; it is associational, not causal.
 
 ## Research questions
 
@@ -34,10 +34,10 @@ Experiment identifiers are permanent; removed experiments keep their IDs.
 | ID | Experiment | Status | Serves | Varies performance via |
 |---|---|---|---|---|
 | E1 | Training dynamics | Active | RQ1, RQ2 | Intermediate checkpoints of the same run |
-| E2 | Label noise | Active | RQ2 | Corrupted training labels (test labels clean) |
+| E2 | Label noise | Active | RQ2 | Corrupted **training** labels only; validation and test labels are never corrupted |
 | E3 | Training dataset size | Active | RQ2 | Subsampled training set (test fixed) |
 | E4 | Independent models | Active | RQ1, RQ2 | Architectures, hyperparameters, seeds |
-| E5 | Performance-matched models | Active | RQ2 | Selection of stored models with similar performance |
+| E5 | Performance-matched models | Active | RQ2 | Selection of stored models matched on **validation** performance (test performance is only reported) |
 | E6 | Negative controls and distribution shifts | Active | RQ2 | Conditions expected to decouple performance and agreement |
 | E7 | Mechanistic experiments | **Removed** (ADR-006) | – | – |
 | E8 | Explanation quality | **Removed** (ADR-006) | – | – |
@@ -47,7 +47,11 @@ Experiment identifiers are permanent; removed experiments keep their IDs.
 - **Dataset metadata** (size, dimensionality, class balance, missingness, feature types, provenance) is preserved for benchmark selection, characterisation and reproducibility. It is **not** used as explanatory meta-features of the relationship.
 - **Synthetic datasets** (known data-generating process) are retained for framework validation and for controlled experiments that are relevant to RQ1–RQ3, each designed and approved with the experiment it serves.
 
-**What is not implemented:** dataset meta-feature extraction for agreement-correlation analyses; faithfulness or robustness metrics; explanation-quality stages.
+**Experiment design constraints (decided 2026-12-17):**
+- **E2:** label corruption is applied to the training partition only. Validation and test labels are never corrupted, so model selection and evaluation use clean labels.
+- **E5:** models are matched on validation performance. Matching on test performance would select on the evaluation outcome.
+
+**What is not implemented:** dataset meta-feature extraction for agreement-correlation analyses; feature-level analyses (e.g. which features attributions highlight); faithfulness or robustness metrics; explanation-quality stages; dedicated model-complexity analyses. Basic architecture and training metadata (architecture, hyperparameters, seeds, epochs/steps, optimiser, training curves) are recorded with every run.
 
 ## Implementation plan (Phase 1)
 
@@ -75,6 +79,6 @@ Scope effects on the plan: no faithfulness stage and no meta-feature module. M5 
 - checkpoint schedule;
 - classification threshold (0.5 vs validation-optimised);
 - cap on training rows for very large datasets;
-- whether to log per-checkpoint model-complexity proxies as **control variables** for the linearity confound (a recommendation in ADR-006; not a research question and not dataset meta-features).
+- (Decided: no dedicated model-complexity analysis; only basic architecture and training metadata are kept. See ADR-006.)
 
-**Dataset decisions pending** (inventory review §7): inclusion criteria, related-dataset policies, the Higgs version, pilot datasets, and the MagicTelescope positive class. After approval: tier-3 checks on all candidates, then the benchmark manifest.
+**Benchmark:** criteria C1–C10 approved (ADR-008); the final benchmark is listed in `configs/benchmark/benchmark-v1.yaml` and documented in [datasets/benchmark-v1.md](datasets/benchmark-v1.md).

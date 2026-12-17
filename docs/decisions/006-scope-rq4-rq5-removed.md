@@ -38,3 +38,6 @@ The project lead restated the scope. Where this amendment differs from the secti
 - **Dataset metadata** continues to be preserved for benchmark selection, characterisation and reproducibility.
 - **Synthetic data generation** is retained for framework validation **and for relevant controlled experiments** (each designed and approved with the experiment it serves). This replaces the narrower statement above.
 - Validated M0–M2 components are kept without restructuring. The research plan is maintained in [docs/research-plan.md](../research-plan.md).
+
+## Decision on the open recommendation (2026-12-17)
+The project lead decided **not** to implement dedicated model-complexity analyses (and not to implement feature-level analyses). Basic architecture and training metadata are retained with every run. The linearity confound therefore remains a stated limitation for the interpretation of RQ1/RQ2, mitigated by reporting results by architecture and by training progression (and by a linear baseline model, if approved among the M3 decisions).
