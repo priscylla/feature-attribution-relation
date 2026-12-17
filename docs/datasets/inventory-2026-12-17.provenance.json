@@ -1,0 +1,151 @@
+{
+  "dataset_rules_version": 1,
+  "discovery_config": {
+    "criteria": {
+      "allowed_status": [
+        "active"
+      ],
+      "max_features": null,
+      "max_instances": null,
+      "max_missing_rate": null,
+      "min_features": null,
+      "min_instances": null,
+      "numeric_only": true,
+      "require_binary_target": true
+    },
+    "feature_overlap_threshold": 0.8,
+    "sources": [
+      {
+        "ids": [
+          99
+        ],
+        "kind": "openml_suite",
+        "label": "openml-cc18",
+        "path": null
+      },
+      {
+        "ids": [
+          337
+        ],
+        "kind": "openml_suite",
+        "label": "grinsztajn-numerical-classification",
+        "path": null
+      },
+      {
+        "ids": [
+          271
+        ],
+        "kind": "openml_suite",
+        "label": "amlb-all-classification",
+        "path": null
+      },
+      {
+        "ids": [],
+        "kind": "task_list_file",
+        "label": "tabzilla",
+        "path": "configs/datasets/sources/tabzilla.yaml"
+      }
+    ]
+  },
+  "environment": {
+    "git": {
+      "commit": "7112baecd20b51874b90a0c07c80f502a28ec19c",
+      "dirty": false
+    },
+    "packages": {
+      "farel": "0.1.0",
+      "numpy": "2.5.5",
+      "openml": "0.15.2",
+      "pandas": "3.1.2",
+      "pyarrow": "26.0.1",
+      "scikit-learn": "1.10.0",
+      "scipy": "1.18.1"
+    },
+    "platform": "macOS-26.5.2-arm64-arm-64bit",
+    "python": "3.12.16"
+  },
+  "generated_at_utc": "2026-12-17T04:09:14+00:00",
+  "n_candidates": 210,
+  "snapshot": {
+    "command": "uv run farel data inventory --config configs/datasets/discovery.yaml",
+    "files": [
+      "inventory-2026-12-17.csv",
+      "inventory-2026-12-17.related-pairs.csv"
+    ],
+    "note": "Metadata-only inventory (tiers 1-2). eligibility=pending_data_checks means the candidate passed all metadata checks; tier-3 (data) checks have not been run for the full pool. Not a benchmark manifest.",
+    "omitted_columns": [
+      "feature_names",
+      "data_hash"
+    ]
+  },
+  "sources": [
+    {
+      "ids": "99",
+      "kind": "openml_suite",
+      "label": "openml-cc18",
+      "n_references": 72,
+      "path": null,
+      "version_info": [
+        {
+          "alias": "OpenML-CC18",
+          "creation_date": "2019-02-21T18:47:13",
+          "n_tasks": 72,
+          "name": "OpenML-CC18 Curated Classification benchmark",
+          "status": "active",
+          "suite_id": 99,
+          "url": "https://www.openml.org/s/99"
+        }
+      ]
+    },
+    {
+      "ids": "337",
+      "kind": "openml_suite",
+      "label": "grinsztajn-numerical-classification",
+      "n_references": 16,
+      "path": null,
+      "version_info": [
+        {
+          "alias": null,
+          "creation_date": "2023-01-16T03:45:23",
+          "n_tasks": 16,
+          "name": "Tabular benchmark numerical classification",
+          "status": "in_preparation",
+          "suite_id": 337,
+          "url": "https://www.openml.org/s/337"
+        }
+      ]
+    },
+    {
+      "ids": "271",
+      "kind": "openml_suite",
+      "label": "amlb-all-classification",
+      "n_references": 71,
+      "path": null,
+      "version_info": [
+        {
+          "alias": "amlb-classification-all",
+          "creation_date": "2020-11-19T20:52:19",
+          "n_tasks": 71,
+          "name": "AutoML Benchmark All Classification",
+          "status": "in_preparation",
+          "suite_id": 271,
+          "url": "https://www.openml.org/s/271"
+        }
+      ]
+    },
+    {
+      "ids": "",
+      "kind": "task_list_file",
+      "label": "tabzilla",
+      "n_references": 177,
+      "path": "configs/datasets/sources/tabzilla.yaml",
+      "version_info": {
+        "commit": "dd2f32cee8c404b30f61efa55577572c6680ab99",
+        "file_sha256": "80d91b35d229ad7fa0eeefb443f3148c246ae3fb1839b4a61cadf7ff4f790b3a",
+        "n_entries": 177,
+        "url": "https://github.com/naszilla/tabzilla"
+      }
+    }
+  ],
+  "tiers_run": "tier1;tier2"
+}
