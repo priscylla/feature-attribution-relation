@@ -1,5 +1,6 @@
 # Candidate pool for the primary benchmark (ADR-004).
-# Inclusion criteria C1-C8 approved by the project lead on 2026-12-17 (ADR-008).
+# Inclusion criteria C1-C8 approved by the project lead on 2026-12-17 (ADR-008);
+# C5 amended to n >= 500 (ADR-008, second amendment).
 sources:
   - label: openml-cc18
     kind: openml_suite
@@ -21,7 +22,7 @@ criteria:
   require_binary_target: true      # C1 (with upstream-binarisation checks)
   numeric_only: true               # C2
   allowed_status: [active]         # C3
-  min_instances: 1000              # C5
+  min_instances: 500               # C5 (lowered from 1,000 by the project lead, 2026-12-17)
   max_instances: null              # C5: large datasets kept; training rows capped instead
   min_features: 5                  # C7
   max_features: 500                # C7

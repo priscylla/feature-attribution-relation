@@ -23,7 +23,9 @@ def test_manifest_v1_is_provisional_and_uses_approved_settings():
     assert MANIFEST.manifest_id == "benchmark-v1" and MANIFEST.status == "provisional"
     discovery = load_config(REPO / "configs" / "datasets" / "discovery.yaml", DiscoveryConfig)
     criteria = discovery.criteria
-    assert MANIFEST.criteria == criteria
+    # v1 was selected with n >= 1,000; C5 was later lowered to 500 (ADR-008, 2nd amendment).
+    assert MANIFEST.criteria.min_instances == 1000
+    assert MANIFEST.criteria.model_copy(update={"min_instances": criteria.min_instances}) == criteria
     assert (MANIFEST.split.train_frac, MANIFEST.split.val_frac, MANIFEST.split.test_frac) == (
         0.6, 0.2, 0.2)
     assert MANIFEST.split.max_train_instances == 100_000
