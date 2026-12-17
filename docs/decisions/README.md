@@ -1,0 +1,26 @@
+# Decision log (ADRs)
+
+Each methodological or consequential architectural decision gets one record. Records are append-only: to change a decision, add a new ADR that supersedes the old one and update the old record's status.
+
+| ADR | Title | Status |
+|---|---|---|
+| [001](001-config-and-orchestration.md) | Configuration and orchestration | Accepted |
+| [002](002-numeric-only-primary-benchmark.md) | Numeric-only primary benchmark and preprocessing | Accepted |
+| [003](003-explanation-subset.md) | Fixed explanation subset of the test set | Accepted |
+| [004](004-dataset-discovery-and-selection.md) | Dataset discovery and selection | Accepted (criteria pending inventory review) |
+| [005](005-routine-engineering-defaults.md) | Routine engineering defaults | Accepted |
+
+## Template
+
+```markdown
+# ADR-NNN: Title
+
+- Status: Proposed | Accepted | Superseded by ADR-MMM
+- Date: YYYY-MM-DD
+- Decided by: (who approved)
+
+## Context
+## Decision
+## Alternatives considered
+## Consequences (scientific and engineering)
+```

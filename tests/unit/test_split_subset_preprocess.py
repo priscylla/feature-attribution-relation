@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from farel.data.eval_subset import select_eval_subset
+from farel.data.feature_types import type_features
+from farel.data.preprocess import NumericPipeline
+from farel.data.specs import EvalSubsetConfig, FeatureTypingConfig, SplitConfig
+from farel.data.split import SplitError, make_split
+from farel.data.types import FeatureInfo
+
+
+def _labels(n: int, pos_rate: float, seed: int = 0) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    y = np.zeros(n, dtype=np.int8)
+    y[rng.choice(n, size=round(n * pos_rate), replace=False)] = 1
+    return y
+
+
+# --------------------------------------------------------------------------- split
+
+
+def test_split_partitions_disjoint_cover_and_stratified():
+    ids = np.arange(1000) * 3  # non-contiguous ids
+    y = _labels(1000, 0.2)
+    split = make_split(ids, y, SplitConfig(), "ds-a")
+    assert sorted(split.instance_id) == sorted(ids)
+    sizes = split.partition.value_counts()
+    assert sizes["train"] == 600 and sizes["val"] == 200 and sizes["test"] == 200
+    for part in ("train", "val", "test"):
+        assert split.loc[split.partition == part, "y"].mean() == pytest.approx(0.2, abs=0.01)
+
+
+def test_split_deterministic_and_order_invariant():
+    ids = np.arange(500)
+    y = _labels(500, 0.3)
+    a = make_split(ids, y, SplitConfig(seed=1), "ds-a")
+    perm = np.random.default_rng(9).permutation(500)
+    b = make_split(ids[perm], y[perm], SplitConfig(seed=1), "ds-a")
+    pd.testing.assert_frame_equal(a, b)
+
+
+def test_split_depends_on_seed_and_dataset():
+    ids, y = np.arange(500), _labels(500, 0.3)
+    base = make_split(ids, y, SplitConfig(seed=0), "ds-a").partition.tolist()
+    assert make_split(ids, y, SplitConfig(seed=1), "ds-a").partition.tolist() != base
+    assert make_split(ids, y, SplitConfig(seed=0), "ds-b").partition.tolist() != base
+
+
+def test_split_rejects_tiny_class():
+    y = np.array([0] * 50 + [1, 1])
+    with pytest.raises(SplitError):
+        make_split(np.arange(52), y, SplitConfig(), "ds")
+
+
+# --------------------------------------------------------------------------- eval subset
+
+
+def _split(n: int, pos_rate: float) -> pd.DataFrame:
+    return make_split(np.arange(n), _labels(n, pos_rate), SplitConfig(), "ds")
+
+
+def test_eval_subset_proportional_and_within_test():
+    split = _split(10_000, 0.1)
+    ids, diag = select_eval_subset(split, EvalSubsetConfig(max_size=500), "split-1")
+    test_ids = set(split.loc[split.partition == "test", "instance_id"])
+    assert len(ids) == 500 and set(ids) <= test_ids
+    assert np.all(np.diff(ids) > 0)
+    assert diag["subset_class_counts"] == {"0": 450, "1": 50}
+    assert not diag["used_full_test"] and not diag["minority_insufficient"]
+
+
+def test_eval_subset_uses_full_test_when_small():
+    split = _split(1000, 0.3)
+    ids, diag = select_eval_subset(split, EvalSubsetConfig(max_size=500), "split-1")
+    assert diag["used_full_test"] and diag["n_selected"] == diag["n_test"] == 200
+    assert set(ids) == set(split.loc[split.partition == "test", "instance_id"])
+
+
+def test_eval_subset_minority_flag():
+    split = _split(10_000, 0.02)
+    _, diag = select_eval_subset(split, EvalSubsetConfig(max_size=500, min_minority=30), "s")
+    assert diag["minority_count"] == 10 and diag["minority_insufficient"]
+
+
+def test_eval_subset_deterministic_and_seed_sensitive():
+    split = _split(10_000, 0.3)
+    cfg = EvalSubsetConfig(max_size=300, sampling_seed=0)
+    a, _ = select_eval_subset(split, cfg, "split-1")
+    b, _ = select_eval_subset(split, cfg, "split-1")
+    c, _ = select_eval_subset(split, EvalSubsetConfig(max_size=300, sampling_seed=1), "split-1")
+    np.testing.assert_array_equal(a, b)
+    assert not np.array_equal(a, c)
+
+
+# --------------------------------------------------------------------------- preprocessing
+
+
+def _features(X: pd.DataFrame) -> list[FeatureInfo]:
+    return type_features(X, None, FeatureTypingConfig())
+
+
+def test_numeric_pipeline_train_only_statistics():
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame({"a": rng.normal(3, 2, 200), "b": rng.normal(-1, 5, 200)})
+    X.loc[[1, 5, 9], "a"] = np.nan
+    train, test = X.iloc[:150], X.iloc[150:]
+    pipe = NumericPipeline().fit(train, _features(train))
+    Z_train = pipe.transform(train)
+    assert Z_train.dtype == np.float32
+    np.testing.assert_allclose(Z_train.mean(0), 0, atol=1e-5)
+    np.testing.assert_allclose(Z_train.std(0), 1, atol=1e-5)
+    assert pipe.median["a"] == pytest.approx(np.nanmedian(train["a"]))
+
+    # Perturbing test rows must not change fitted statistics or train output.
+    test_perturbed = test * 100 + 7
+    pipe2 = NumericPipeline().fit(train, _features(train))
+    assert pipe2.state() == pipe.state()
+    np.testing.assert_array_equal(pipe2.transform(train), Z_train)
+    assert pipe.transform(test_perturbed).shape == (50, 2)
+
+
+def test_numeric_pipeline_imputes_with_train_median_no_indicators():
+    train = pd.DataFrame({"a": [1.0, 2.0, 3.0, 100.0], "b": [0.0, 1.0, 0.0, 1.0]})
+    pipe = NumericPipeline().fit(train, _features(train))
+    Z = pipe.transform(pd.DataFrame({"a": [np.nan], "b": [1.0]}))
+    assert pipe.output_features == ["a", "b"]  # no indicator columns
+    expected_a = (2.5 - train["a"].mean()) / train["a"].std(ddof=0)
+    assert Z[0, 0] == pytest.approx(expected_a, rel=1e-6)
+
+
+def test_numeric_pipeline_drops_constant_and_all_missing_train_features():
+    train = pd.DataFrame({
+        "ok": [1.0, 2.0, 3.0],
+        "const": [5.0, 5.0, 5.0],
+        "const_after_impute": [np.nan, 4.0, 4.0],
+        "empty": [np.nan, np.nan, np.nan],
+    })
+    feats = [FeatureInfo(name=c, source_type="numeric", pandas_dtype="float64",
+                         kind="continuous", n_unique=2, missing_rate=0.0,
+                         integer_valued=False) for c in train.columns]
+    pipe = NumericPipeline().fit(train, feats)
+    assert pipe.output_features == ["ok"]
+    assert pipe.dropped == {"const": "constant_in_train",
+                            "const_after_impute": "constant_in_train",
+                            "empty": "all_missing_in_train"}
+
+
+def test_numeric_pipeline_rejects_categorical_and_roundtrips_state():
+    X = pd.DataFrame({"a": [1.0, 2.0, 3.0], "c": pd.Categorical(["x", "y", "x"])})
+    with pytest.raises(ValueError, match="non-numeric"):
+        NumericPipeline().fit(X, _features(X))
+    X = pd.DataFrame({"a": [1.0, 2.0, 3.0, 5.0]})
+    pipe = NumericPipeline().fit(X, _features(X))
+    clone = NumericPipeline.from_state(pipe.state())
+    np.testing.assert_array_equal(clone.transform(X), pipe.transform(X))

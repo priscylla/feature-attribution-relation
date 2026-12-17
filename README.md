@@ -1,1 +1,44 @@
 # feature-attribution-relation
+
+Framework for studying whether, when and why better-performing models show greater agreement among feature-attribution methods. It covers tabular binary classification, at the model level (global) and the instance level (local).
+
+Status: **Phase 1, milestones M0–M2** (infrastructure, configuration and storage, data layer). Models, attributions and agreement metrics come in M3–M6.
+
+## Setup
+
+```bash
+pip install --user uv        # if uv is not installed
+uv sync                      # creates .venv with Python 3.12 and all dependencies
+uv run pytest                # offline test suite
+uv run pytest -m network     # tests that download from OpenML
+```
+
+## Usage
+
+```bash
+# Build cached datasets, splits, preprocessed matrices and explanation subsets
+uv run farel data build --config configs/pilot/data.yaml
+
+# Candidate dataset inventory (metadata tiers 1-2); add --tier3 to download data
+uv run farel data inventory --config configs/datasets/discovery.yaml
+```
+
+Artifacts go to `artifacts/<stage>/<artifact_id>/`. Each artifact is immutable, written atomically, and has a `_COMPLETE.json` marker recording its config, parent IDs, environment and timing. A rerun reuses complete artifacts.
+
+## Layout
+
+```
+src/farel/
+  hashing.py, ids.py, seeding.py, registry.py   content hashing, IDs, seeds, plugin registries
+  config/        pydantic config base, YAML loading, sweep expansion
+  storage/       artifact store (atomic writes, markers), parquet/json IO
+  data/          sources (OpenML, synthetic), feature typing, eligibility, discovery,
+                 dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
+configs/         datasets/ (discovery pool, TabZilla list, feature overrides), pilot/
+docs/decisions/  decision log (ADRs)
+tests/           unit/, property/, integration/
+```
+
+## Decisions
+
+See [docs/decisions/](docs/decisions/README.md).

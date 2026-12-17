@@ -1,0 +1,28 @@
+# Candidate pool for the primary benchmark (ADR-004).
+# Inclusion criteria below are PROVISIONAL: numeric limits are deliberately off
+# until the inventory report has been reviewed and the criteria approved.
+sources:
+  - label: openml-cc18
+    kind: openml_suite
+    ids: [99]
+  - label: grinsztajn-numerical-classification
+    kind: openml_suite
+    ids: [337]
+  - label: amlb-all-classification
+    kind: openml_suite
+    ids: [271]
+  - label: tabzilla
+    kind: task_list_file
+    path: configs/datasets/sources/tabzilla.yaml
+
+criteria:
+  require_binary_target: true
+  numeric_only: true
+  allowed_status: [active]
+  min_instances: null
+  max_instances: null
+  min_features: null
+  max_features: null
+  max_missing_rate: null
+
+feature_overlap_threshold: 0.8

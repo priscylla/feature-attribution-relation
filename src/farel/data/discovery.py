@@ -1,0 +1,443 @@
+"""Candidate dataset discovery, screening and inventory reporting (ADR-004).
+
+The inventory is built from benchmark collections (OpenML suites, task lists,
+dataset ids), keeping the provenance of every candidate. Screening is done in
+tiers (see ``farel.data.eligibility``); tiers 1-2 need only metadata, tier 3
+downloads data. Every candidate ends up in the report with a status and all
+applicable reasons.
+
+Statuses:
+* ``excluded``             at least one exclusion reason
+* ``pending_data_checks``  passed metadata tiers; tier 3 not yet run
+* ``pending_review``       passed all checks except unresolved review flags
+* ``eligible``             passed all checks (duplicates are still only *reported*)
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+import pandas as pd
+from pydantic import Field
+
+from farel.config.base import FrozenConfig
+from farel.config.loading import load_yaml
+from farel.data.dedup import DatasetRecord, find_related
+from farel.data.eligibility import tier1_reasons, tier2_reasons, tier3_reasons
+from farel.data.feature_types import FeatureOverrides, summarise_typing, type_features
+from farel.data.specs import EligibilityCriteria, FeatureTypingConfig
+
+# --------------------------------------------------------------------------- config
+
+
+class SourceEntry(FrozenConfig):
+    label: str
+    kind: Literal["openml_suite", "openml_task", "openml_dataset", "task_list_file"]
+    ids: tuple[int, ...] = ()
+    path: str | None = None
+
+
+class DiscoveryConfig(FrozenConfig):
+    sources: tuple[SourceEntry, ...]
+    criteria: EligibilityCriteria = EligibilityCriteria()
+    feature_overlap_threshold: float = Field(default=0.8, gt=0.0, le=1.0)
+
+
+# --------------------------------------------------------------------------- providers
+
+
+class MetadataProvider(Protocol):
+    def suite_task_ids(self, suite_id: int) -> list[int]: ...
+
+    def tasks(self, task_ids: list[int]) -> pd.DataFrame:
+        """Columns: task_id, data_id, task_type, target."""
+        ...
+
+    def datasets(self, data_ids: list[int]) -> pd.DataFrame:
+        """Columns: data_id, name, version, status, n_instances, n_features_total,
+        n_classes, minority_size, majority_size, n_missing_values."""
+        ...
+
+    def dataset_features(self, data_id: int) -> dict[str, Any]:
+        """Keys: default_target, row_id_attribute, ignore_attributes (list),
+        features (list of dicts: name, data_type, n_missing, nominal_values)."""
+        ...
+
+
+def _chunks(items: list[int], size: int) -> Iterable[list[int]]:
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+class OpenMLMetadataProvider:
+    """Metadata from the OpenML REST API (no data download)."""
+
+    def __init__(self, cache_dir: Path, chunk_size: int = 100) -> None:
+        from farel.data.sources.openml_source import configure_openml_cache
+
+        configure_openml_cache(cache_dir)
+        self.chunk_size = chunk_size
+
+    def suite_task_ids(self, suite_id: int) -> list[int]:
+        import openml
+
+        return [int(t) for t in openml.study.get_suite(suite_id).tasks]
+
+    def tasks(self, task_ids: list[int]) -> pd.DataFrame:
+        import openml
+
+        frames = [
+            openml.tasks.list_tasks(task_id=chunk, output_format="dataframe")
+            for chunk in _chunks(sorted(set(task_ids)), self.chunk_size)
+        ]
+        df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        if df.empty:
+            return pd.DataFrame(columns=["task_id", "data_id", "task_type", "target"])
+        return pd.DataFrame({
+            "task_id": df["tid"].astype(int),
+            "data_id": df["did"].astype(int),
+            "task_type": df["task_type"].astype(str),
+            "target": df["target_feature"].astype(str),
+        })
+
+    def datasets(self, data_ids: list[int]) -> pd.DataFrame:
+        import openml
+
+        frames = [
+            openml.datasets.list_datasets(data_id=chunk, output_format="dataframe", status="all")
+            for chunk in _chunks(sorted(set(data_ids)), self.chunk_size)
+        ]
+        df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+        cols = {
+            "did": "data_id", "name": "name", "version": "version", "status": "status",
+            "NumberOfInstances": "n_instances", "NumberOfFeatures": "n_features_total",
+            "NumberOfClasses": "n_classes", "MinorityClassSize": "minority_size",
+            "MajorityClassSize": "majority_size", "NumberOfMissingValues": "n_missing_values",
+        }
+        if df.empty:
+            return pd.DataFrame(columns=list(cols.values()))
+        out = df.reindex(columns=list(cols)).rename(columns=cols)
+        out["data_id"] = out["data_id"].astype(int)
+        return out
+
+    def dataset_features(self, data_id: int) -> dict[str, Any]:
+        import openml
+
+        ds = openml.datasets.get_dataset(
+            data_id, download_data=False, download_qualities=False,
+            download_features_meta_data=True,
+        )
+
+        def as_list(v: Any) -> list[str]:
+            if v is None:
+                return []
+            if isinstance(v, str):
+                return [s.strip() for s in v.split(",") if s.strip()]
+            return [str(s) for s in v]
+
+        return {
+            "default_target": ds.default_target_attribute,
+            "row_id_attribute": ds.row_id_attribute,
+            "ignore_attributes": as_list(ds.ignore_attribute),
+            "features": [
+                {
+                    "name": f.name,
+                    "data_type": f.data_type,
+                    "n_missing": int(f.number_missing_values or 0),
+                    "nominal_values": list(f.nominal_values) if f.nominal_values else None,
+                }
+                for f in ds.features.values()
+            ],
+        }
+
+
+# --------------------------------------------------------------------------- helpers
+
+
+def summarise_feature_metadata(
+    meta: dict[str, Any], target: str | None, n_instances: float | None
+) -> dict[str, Any]:
+    """Predictor-level summary from feature metadata (tier 2)."""
+    target = target or meta.get("default_target")
+    excluded = {target, meta.get("row_id_attribute"), *meta.get("ignore_attributes", [])}
+    feats = meta["features"]
+    by_name = {f["name"]: f for f in feats}
+    if target not in by_name:
+        return {"error": f"target_not_found:{target}"}
+    predictors = [f for f in feats if f["name"] not in excluded]
+    tgt = by_name[target]
+    n_missing = sum(f["n_missing"] for f in predictors)
+    cells = (n_instances or 0) * len(predictors)
+    return {
+        "target": target,
+        "target_is_default": target == meta.get("default_target"),
+        "target_n_classes": len(tgt["nominal_values"]) if tgt["nominal_values"] else None,
+        "n_predictors": len(predictors),
+        "feature_names": [f["name"] for f in predictors],
+        "nominal_predictors": [f["name"] for f in predictors if f["data_type"] == "nominal"],
+        "unsupported_predictors": [
+            f["name"] for f in predictors if f["data_type"] in ("string", "date")
+        ],
+        "predictor_missing_rate": (n_missing / cells) if cells else None,
+    }
+
+
+def collect_references(
+    config: DiscoveryConfig, provider: MetadataProvider, base_dir: Path = Path(".")
+) -> pd.DataFrame:
+    rows = []
+    for src in config.sources:
+        if src.kind == "openml_suite":
+            for sid in src.ids:
+                for tid in provider.suite_task_ids(sid):
+                    rows.append({"source_label": src.label, "source_ref": f"suite:{sid}",
+                                 "task_id": tid, "data_id": None})
+        elif src.kind == "openml_task":
+            rows += [{"source_label": src.label, "source_ref": f"task:{t}", "task_id": t,
+                      "data_id": None} for t in src.ids]
+        elif src.kind == "openml_dataset":
+            rows += [{"source_label": src.label, "source_ref": f"dataset:{d}", "task_id": None,
+                      "data_id": d} for d in src.ids]
+        elif src.kind == "task_list_file":
+            if not src.path:
+                raise ValueError(f"Source {src.label!r} needs a path")
+            data = load_yaml(base_dir / src.path)
+            ref = f"{src.path}@{str(data.get('commit', 'unknown'))[:12]}"
+            rows += [{"source_label": src.label, "source_ref": ref, "task_id": int(e["task_id"]),
+                      "data_id": None} for e in data["entries"]]
+    return pd.DataFrame(rows, columns=["source_label", "source_ref", "task_id", "data_id"])
+
+
+def _join(values: Iterable[Any]) -> str:
+    return ";".join(str(v) for v in values)
+
+
+# --------------------------------------------------------------------------- inventory
+
+
+def build_inventory(
+    config: DiscoveryConfig,
+    provider: MetadataProvider,
+    base_dir: Path = Path("."),
+    run_tier2: bool = True,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Return {"inventory", "references", "related_pairs", "related_groups"}."""
+    log = progress or (lambda _msg: None)
+    refs = collect_references(config, provider, base_dir)
+    log(f"{len(refs)} references from {len(config.sources)} sources")
+
+    task_ids = sorted({int(t) for t in refs["task_id"].dropna()})
+    tasks = provider.tasks(task_ids) if task_ids else pd.DataFrame(
+        columns=["task_id", "data_id", "task_type", "target"])
+    task_map = tasks.set_index("task_id").to_dict("index") if len(tasks) else {}
+
+    resolved = []
+    unresolved_tasks = []
+    for r in refs.to_dict("records"):
+        if r["task_id"] is not None and not pd.isna(r["task_id"]):
+            t = task_map.get(int(r["task_id"]))
+            if t is None:
+                unresolved_tasks.append(r)
+                continue
+            resolved.append({**r, "task_id": int(r["task_id"]), "data_id": int(t["data_id"]),
+                             "task_type": t["task_type"], "target": t["target"]})
+        else:
+            resolved.append({**r, "task_id": None, "data_id": int(r["data_id"]),
+                             "task_type": None, "target": None})
+    refs_resolved = pd.DataFrame(resolved)
+    log(f"{len(refs_resolved)} resolved references, {len(unresolved_tasks)} unresolved tasks")
+
+    data_ids = sorted(refs_resolved["data_id"].unique().tolist()) if len(refs_resolved) else []
+    meta = provider.datasets(data_ids).set_index("data_id") if data_ids else pd.DataFrame()
+
+    rows = []
+    for did in data_ids:
+        sub = refs_resolved[refs_resolved.data_id == did]
+        targets = sorted({t for t in sub["target"] if isinstance(t, str) and t})
+        m = meta.loc[did].to_dict() if did in meta.index else {}
+        reasons: list[str] = []
+        if not m:
+            reasons.append("dataset_metadata_not_found")
+        if len(targets) > 1:
+            reasons.append(f"multiple_targets:{'|'.join(targets)}")
+        target = targets[0] if len(targets) == 1 else None
+        task_types = sorted({t for t in sub["task_type"] if isinstance(t, str) and t})
+        row = {
+            "data_id": did,
+            "dataset_key": f"openml-{did}",
+            "name": m.get("name"),
+            "version": m.get("version"),
+            "openml_status": m.get("status"),
+            "target": target,
+            "sources": _join(sorted({f"{a}[{b}]" for a, b in zip(sub.source_label, sub.source_ref,
+                                                                  strict=True)})),
+            "source_labels": _join(sorted(set(sub.source_label))),
+            "n_source_collections": sub.source_label.nunique(),
+            "task_ids": _join(sorted({int(t) for t in sub.task_id if t is not None
+                                      and not pd.isna(t)})),
+            "task_types": _join(task_types),
+            "n_instances": m.get("n_instances"),
+            "n_classes": m.get("n_classes"),
+            "minority_size": m.get("minority_size"),
+            "majority_size": m.get("majority_size"),
+        }
+        reasons += tier1_reasons(
+            {"status": m.get("status"), "task_types": task_types, "n_classes": m.get("n_classes"),
+             "target_is_default": True if not task_types else None,
+             "n_instances": m.get("n_instances")},
+            config.criteria,
+        )
+        if run_tier2 and m:
+            try:
+                fmeta = provider.dataset_features(did)
+                fsum = summarise_feature_metadata(fmeta, target, m.get("n_instances"))
+            except Exception as exc:  # network/metadata problems are reported, not fatal
+                fsum = {"error": f"{type(exc).__name__}"}
+            reasons += [r for r in tier2_reasons(fsum, config.criteria) if r not in reasons]
+            row.update({
+                "target": fsum.get("target", target),
+                "target_is_default": fsum.get("target_is_default"),
+                "target_n_classes": fsum.get("target_n_classes"),
+                "n_predictors": fsum.get("n_predictors"),
+                "n_nominal_predictors": len(fsum.get("nominal_predictors", []) or []),
+                "predictor_missing_rate": fsum.get("predictor_missing_rate"),
+            })
+            if fsum.get("feature_names"):
+                row["feature_names"] = json.dumps(fsum["feature_names"])
+        row["reasons"] = _join(reasons)
+        row["review_notes"] = ""
+        row["checks_completed"] = "tier1;tier2" if run_tier2 else "tier1"
+        row["eligibility"] = "excluded" if reasons else "pending_data_checks"
+        rows.append(row)
+
+    for r in unresolved_tasks:
+        rows.append({"data_id": None, "dataset_key": None, "name": None,
+                     "sources": f"{r['source_label']}[{r['source_ref']}]",
+                     "source_labels": r["source_label"], "task_ids": str(int(r["task_id"])),
+                     "reasons": "task_not_found", "eligibility": "excluded",
+                     "checks_completed": "tier1", "review_notes": ""})
+
+    inventory = pd.DataFrame(rows)
+    if "feature_names" not in inventory:
+        inventory["feature_names"] = None
+    inventory["data_hash"] = None
+    pairs, groups = _related(inventory, config.feature_overlap_threshold)
+    inventory = _attach_groups(inventory, groups)
+    return {"inventory": inventory, "references": refs_resolved,
+            "related_pairs": pairs, "related_groups": groups}
+
+
+def _related(inventory: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    records = []
+    for r in inventory.to_dict("records"):
+        if not isinstance(r.get("dataset_key"), str):
+            continue
+        sizes = [r.get("minority_size"), r.get("majority_size")]
+        counts = tuple(sorted(int(s) for s in sizes)) if all(
+            s is not None and s == s for s in sizes) else None
+        n_inst = r.get("n_instances")
+        n_pred = r.get("n_predictors")
+        fnames = r.get("feature_names")
+        fnames = json.loads(fnames) if isinstance(fnames, str) and fnames else None
+        records.append(DatasetRecord(
+            key=r["dataset_key"],
+            name=str(r.get("name") or r["dataset_key"]),
+            n_instances=int(n_inst) if n_inst is not None and n_inst == n_inst else None,
+            n_features=int(n_pred) if n_pred is not None and n_pred == n_pred else None,
+            class_counts=counts,
+            feature_names=frozenset(fnames) if fnames is not None else None,
+            data_hash=r.get("data_hash") if isinstance(r.get("data_hash"), str) else None,
+        ))
+    return find_related(records, threshold)
+
+
+def _attach_groups(inventory: pd.DataFrame, groups: pd.DataFrame) -> pd.DataFrame:
+    inventory = inventory.drop(columns=["duplicate_group"], errors="ignore")
+    if groups.empty:
+        inventory["duplicate_group"] = ""
+        return inventory
+    gmap = dict(zip(groups.key, groups.group_id, strict=True))
+    inventory["duplicate_group"] = inventory["dataset_key"].map(gmap).fillna("")
+    return inventory
+
+
+# --------------------------------------------------------------------------- tier 3
+
+
+def run_data_checks(
+    result: dict[str, pd.DataFrame],
+    load: Callable[[int, str | None], tuple[pd.DataFrame, pd.Series, dict[str, str]]],
+    criteria: EligibilityCriteria,
+    typing_config: FeatureTypingConfig,
+    overrides: FeatureOverrides,
+    feature_overlap_threshold: float = 0.8,
+    only_keys: Iterable[str] | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Tier 3: load data for ``pending_data_checks`` candidates and type features.
+
+    ``load(data_id, target)`` returns (X, y_raw, source_types).
+    """
+    from farel.data.dedup import data_fingerprint
+
+    log = progress or (lambda _msg: None)
+    inv = result["inventory"].copy()
+    keys = set(only_keys) if only_keys is not None else None
+    for idx, r in inv.iterrows():
+        if r["eligibility"] != "pending_data_checks":
+            continue
+        if keys is not None and r["dataset_key"] not in keys:
+            continue
+        log(f"tier3: {r['dataset_key']} ({r.get('name')})")
+        try:
+            X, y_raw, source_types = load(int(r["data_id"]), r.get("target"))
+        except Exception as exc:
+            inv.loc[idx, ["eligibility", "reasons"]] = [
+                "excluded", f"load_failed:{type(exc).__name__}"
+            ]
+            continue
+        feats = type_features(X, source_types, typing_config,
+                              overrides.for_dataset(r["dataset_key"]))
+        summary = summarise_typing(feats)
+        exclusions, review = tier3_reasons(summary, len(X), criteria)
+        k = y_raw.dropna().astype(str).nunique()
+        if criteria.require_binary_target and k != 2:
+            exclusions.append(f"not_binary_target:{k}_classes")
+        inv.loc[idx, "data_hash"] = data_fingerprint(X, y_raw.astype(str))
+        inv.loc[idx, "feature_names"] = json.dumps(list(map(str, X.columns)))
+        inv.loc[idx, "reasons"] = _join(exclusions)
+        inv.loc[idx, "review_notes"] = _join(review)
+        inv.loc[idx, "binary_share"] = summary.binary_share
+        inv.loc[idx, "checks_completed"] = "tier1;tier2;tier3"
+        inv.loc[idx, "eligibility"] = (
+            "excluded" if exclusions else ("pending_review" if review else "eligible")
+        )
+
+    # Recompute relations with data fingerprints added.
+    pairs, groups = _related(inv, feature_overlap_threshold)
+    inv = _attach_groups(inv, groups)
+    return {**result, "inventory": inv, "related_pairs": pairs, "related_groups": groups}
+
+
+def write_inventory_report(result: dict[str, pd.DataFrame], out_dir: Path) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, df in result.items():
+        df.to_csv(out_dir / f"{name}.csv", index=False)
+    inv = result["inventory"]
+    counts = inv["eligibility"].value_counts().to_dict()
+    reason_counts: dict[str, int] = {}
+    for rs in inv["reasons"].fillna(""):
+        for reason in filter(None, str(rs).split(";")):
+            key = reason.split(":")[0]
+            reason_counts[key] = reason_counts.get(key, 0) + 1
+    lines = ["# Dataset inventory report", "", "## Status counts", ""]
+    lines += [f"- {k}: {v}" for k, v in sorted(counts.items())]
+    lines += ["", "## Exclusion reasons (a dataset may have several)", ""]
+    lines += [f"- {k}: {v}" for k, v in sorted(reason_counts.items(), key=lambda kv: -kv[1])]
+    lines += ["", f"## Related-dataset groups: {result['related_groups'].group_id.nunique()}", ""]
+    (out_dir / "SUMMARY.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out_dir

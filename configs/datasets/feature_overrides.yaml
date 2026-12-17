@@ -1,0 +1,10 @@
+# Human-reviewed feature typing decisions (ADR-002).
+# A heuristic flag (possible integer-coded categorical) is resolved only here.
+# Each entry needs a reason; changing an entry changes the dataset's artifact ID.
+#
+# Example:
+#   - dataset_id: openml-37
+#     feature: preg
+#     decision: numeric        # numeric | categorical
+#     reason: "Number of pregnancies: a genuine count"
+overrides: []
