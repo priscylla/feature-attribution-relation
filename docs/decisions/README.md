@@ -15,6 +15,7 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [009](009-cache-invalidation-and-integrity.md) | Cache invalidation via stage implementation versions; artifact integrity | Accepted |
 | [010](010-attribution-libraries-and-target.md) | Attribution libraries, unified interface, primary target (positive-class logit) | Accepted (method configuration pending) |
 | [011](011-models-training-and-records.md) | Models, training, checkpoints and prediction records (M3); amendment: final protocol (10,000 steps, tolerance-based selection) | Accepted (amended) |
+| [012](012-evaluation.md) | Evaluation of model states and statistical analysis protocol (M4) | Accepted |
 
 ## Template
 

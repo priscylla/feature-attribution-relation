@@ -10,6 +10,8 @@
     farel runs select     --config FILE
     farel runs report     --config FILE --out DIR
     farel runs check-repro --config FILE [--sample K]
+    farel evaluate run    --config FILE
+    farel evaluate report --config FILE --out DIR
     farel store verify    [--store artifacts] [--stage STAGE ...]
 """
 
@@ -323,6 +325,34 @@ def _cmd_runs_check_repro(args: argparse.Namespace) -> int:
     return 1 if bad else 0
 
 
+def _cmd_evaluate_run(args: argparse.Namespace) -> int:
+    from farel.evaluation.experiment import evaluate_experiment
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    runs = evaluate_experiment(cfg, store, cache, overrides, rules, progress=print)
+    print(f"{len(runs)} runs evaluated ({int(runs.evaluation_created.sum())} new)")
+    return 0
+
+
+def _cmd_evaluate_report(args: argparse.Namespace) -> int:
+    from farel.evaluation.experiment import evaluate_experiment, evaluation_summary
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    runs = evaluate_experiment(cfg, store, cache, overrides, rules)  # reuses evaluations
+    tables = evaluation_summary(store, runs)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, df in tables.items():
+        df.to_csv(out / f"{name}.csv", index=False)
+    lab = tables["labelled"]
+    show = lab[(lab.checkpoint == "primary")][
+        ["dataset_key", "model", "seed", "eval_set", "step", "roc_auc", "roc_auc_se_delong",
+         "log_loss", "brier", "ece", "frac_confidence_saturated", "temperature"]]
+    print(show.to_string(index=False))
+    print(f"Evaluation report written to {out}")
+    return 0
+
+
 def _cmd_store_verify(args: argparse.Namespace) -> int:
     from farel.storage import ArtifactStore
 
@@ -437,6 +467,16 @@ def main(argv: list[str] | None = None) -> int:
     repro.add_argument("--tmp", default=None, help="directory for the scratch store")
     repro.add_argument("--out", default=None, help="CSV of the comparison")
     repro.set_defaults(func=_cmd_runs_check_repro)
+
+    evaluate = sub.add_parser("evaluate").add_subparsers(dest="command", required=True)
+    ev_run = evaluate.add_parser("run", help="evaluate trained runs (M4; never trains)")
+    _exp_args(ev_run)
+    ev_run.set_defaults(func=_cmd_evaluate_run)
+    ev_rep = evaluate.add_parser("report", help="labelled-checkpoint metrics, bootstrap, "
+                                 "subgroups, regimes")
+    _exp_args(ev_rep)
+    ev_rep.add_argument("--out", required=True)
+    ev_rep.set_defaults(func=_cmd_evaluate_report)
 
     store = sub.add_parser("store").add_subparsers(dest="command", required=True)
     verify = store.add_parser("verify", help="recompute SHA-256 of every artifact file")

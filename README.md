@@ -40,6 +40,10 @@ uv run farel runs select --config configs/pilot/m3.yaml   # (re)apply the select
 uv run farel runs report --config configs/pilot/m3.yaml --out reports/generated/m3-pilot
 uv run farel runs check-repro --config configs/pilot/m3.yaml
 
+# M4: evaluate trained runs (test metrics only here; never feeds training or selection)
+uv run farel evaluate run --config configs/pilot/m3.yaml
+uv run farel evaluate report --config configs/pilot/m3.yaml --out reports/generated/m4-pilot
+
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
 
@@ -56,6 +60,9 @@ src/farel/
                  dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
   models/        architectures, checkpoint schedules, training runs, stable probabilities,
                  metrics and selection, experiment driver, run reports (M3)
+  evaluation/    evaluation stage: metrics, calibration, bootstrap, instance quantities,
+                 subgroups, regimes (M4)
+  analysis/      rank associations, hierarchical aggregation, family-level inference
 configs/         benchmark/ (benchmark manifest), datasets/ (discovery pool, TabZilla list, feature
                  overrides, dataset rules, reviewed decisions), pilot/ (data, M3 pilot), probe/, smoke/
 docs/            research-plan.md, decisions/ (ADRs), datasets/ (inventory snapshots and reviews)

@@ -14,6 +14,7 @@ from farel.data.feature_types import FeatureOverrides
 from farel.data.manifest import BenchmarkManifest
 from farel.data.pipeline import DataBuildConfig, build_data, dataset_key
 from farel.data.rules import DatasetRules
+from farel.evaluation.specs import EvaluationConfig
 from farel.models.selection import SELECTION_STAGE, select_run, selection_id_for
 from farel.models.specs import (
     AttributionCheckpointSchedule,
@@ -41,6 +42,7 @@ class ExperimentConfig(FrozenConfig):
     training: TrainingConfig = TrainingConfig()
     seeds: tuple[int, ...] = Field(min_length=1)
     selection: CheckpointSelectionRule = CheckpointSelectionRule()
+    evaluation: EvaluationConfig = EvaluationConfig()
     attribution_checkpoints: AttributionCheckpointSchedule = AttributionCheckpointSchedule()
 
     @model_validator(mode="after")

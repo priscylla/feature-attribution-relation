@@ -21,5 +21,16 @@ seeds: [0, 1, 2]
 # not statistical equivalence. The exact maximum-ROC-AUC checkpoint (reference) and the
 # minimum-validation-loss checkpoint (sensitivity analysis) are always recorded.
 selection: {metric: val_roc_auc, tolerance: 0.001, min_step: 1}
+# Evaluation (M4, ADR-012): test metrics come only from the `evaluations` stage and never
+# feed training or selection. Raw probabilities primary; temperature scaling = sensitivity.
+evaluation:
+  thresholds: [p0_5, val_balacc, train_prior]
+  ece_bins: 15
+  large_logit: 10.0
+  temperature_scaling: true
+  bootstrap_n: 2000
+  bootstrap_level: 0.95
+  bootstrap_seed: 0
+  min_subgroup: 30
 # Independent of the training schedule; consumed in M5 (not used in M3).
 attribution_checkpoints: {kind: all}
