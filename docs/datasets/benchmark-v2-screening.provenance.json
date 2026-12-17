@@ -1,0 +1,181 @@
+{
+  "dataset_rules_version": 7,
+  "discovery_config": {
+    "criteria": {
+      "allowed_status": [
+        "active"
+      ],
+      "max_features": 500,
+      "max_instances": null,
+      "max_missing_rate": 0.2,
+      "min_features": 5,
+      "min_instances": 1000,
+      "min_minority_instances": 150,
+      "numeric_only": true,
+      "require_binary_target": true
+    },
+    "feature_overlap_threshold": 0.8,
+    "sources": [
+      {
+        "filters": {},
+        "ids": [
+          99
+        ],
+        "kind": "openml_suite",
+        "label": "openml-cc18",
+        "path": null
+      },
+      {
+        "filters": {},
+        "ids": [
+          337
+        ],
+        "kind": "openml_suite",
+        "label": "grinsztajn-numerical-classification",
+        "path": null
+      },
+      {
+        "filters": {},
+        "ids": [
+          271
+        ],
+        "kind": "openml_suite",
+        "label": "amlb-all-classification",
+        "path": null
+      },
+      {
+        "filters": {},
+        "ids": [],
+        "kind": "task_list_file",
+        "label": "tabzilla",
+        "path": "configs/datasets/sources/tabzilla.yaml"
+      },
+      {
+        "filters": {
+          "number_classes": "2",
+          "status": "active"
+        },
+        "ids": [],
+        "kind": "openml_query",
+        "label": "openml-active-binary",
+        "path": null
+      }
+    ]
+  },
+  "environment": {
+    "git": {
+      "commit": "f36316d0e21c8a151b6aae4795dbe1f28014438c",
+      "dirty": false
+    },
+    "packages": {
+      "farel": "0.1.0",
+      "numpy": "2.5.5",
+      "openml": "0.15.2",
+      "pandas": "3.1.2",
+      "pyarrow": "26.0.1",
+      "scikit-learn": "1.10.0",
+      "scipy": "1.18.1"
+    },
+    "platform": "macOS-26.5.2-arm64-arm-64bit",
+    "python": "3.12.16"
+  },
+  "generated_at_utc": "2026-12-17T14:17:49+00:00",
+  "n_candidates": 1760,
+  "review_version": 6,
+  "snapshot": {
+    "command": "uv run farel data inventory --config configs/datasets/discovery.yaml --tier3",
+    "files": [
+      "benchmark-v2-screening.csv",
+      "benchmark-v2-related-pairs.csv"
+    ],
+    "inputs": [
+      "configs/datasets/discovery.yaml (5 sources incl. all active binary OpenML datasets)",
+      "configs/datasets/dataset_rules.yaml (rules_version 7)",
+      "configs/datasets/feature_overrides.yaml",
+      "configs/datasets/benchmark_review.yaml (review_version 6)"
+    ],
+    "manifest": "configs/benchmark/benchmark-v2.yaml (status draft)",
+    "omitted_columns": [
+      "feature_names",
+      "data_hash"
+    ]
+  },
+  "sources": [
+    {
+      "ids": "99",
+      "kind": "openml_suite",
+      "label": "openml-cc18",
+      "n_references": 72,
+      "path": null,
+      "version_info": [
+        {
+          "alias": "OpenML-CC18",
+          "creation_date": "2019-02-21T18:47:13",
+          "n_tasks": 72,
+          "name": "OpenML-CC18 Curated Classification benchmark",
+          "status": "active",
+          "suite_id": 99,
+          "url": "https://www.openml.org/s/99"
+        }
+      ]
+    },
+    {
+      "ids": "337",
+      "kind": "openml_suite",
+      "label": "grinsztajn-numerical-classification",
+      "n_references": 16,
+      "path": null,
+      "version_info": [
+        {
+          "alias": null,
+          "creation_date": "2023-01-16T03:45:23",
+          "n_tasks": 16,
+          "name": "Tabular benchmark numerical classification",
+          "status": "in_preparation",
+          "suite_id": 337,
+          "url": "https://www.openml.org/s/337"
+        }
+      ]
+    },
+    {
+      "ids": "271",
+      "kind": "openml_suite",
+      "label": "amlb-all-classification",
+      "n_references": 71,
+      "path": null,
+      "version_info": [
+        {
+          "alias": "amlb-classification-all",
+          "creation_date": "2020-11-19T20:52:19",
+          "n_tasks": 71,
+          "name": "AutoML Benchmark All Classification",
+          "status": "in_preparation",
+          "suite_id": 271,
+          "url": "https://www.openml.org/s/271"
+        }
+      ]
+    },
+    {
+      "ids": "",
+      "kind": "task_list_file",
+      "label": "tabzilla",
+      "n_references": 177,
+      "path": "configs/datasets/sources/tabzilla.yaml",
+      "version_info": {
+        "commit": "dd2f32cee8c404b30f61efa55577572c6680ab99",
+        "file_sha256": "80d91b35d229ad7fa0eeefb443f3148c246ae3fb1839b4a61cadf7ff4f790b3a",
+        "n_entries": 177,
+        "url": "https://github.com/naszilla/tabzilla"
+      }
+    },
+    {
+      "ids": "",
+      "kind": "openml_query",
+      "label": "openml-active-binary",
+      "n_references": 1666,
+      "path": null,
+      "version_info": null
+    }
+  ],
+  "tiers_run": "tier1;tier2;tier3"
+}

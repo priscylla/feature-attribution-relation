@@ -94,7 +94,9 @@ def manifest_entries(inventory: pd.DataFrame, test_frac: float) -> list[Manifest
     for r in rows.to_dict("records"):
         n = int(r["n_instances"])
         minority = int(r["minority_count"])
-        tasks = tuple(int(t) for t in str(r.get("task_ids") or "").split(";") if t)
+        raw_tasks = r.get("task_ids")
+        raw_tasks = raw_tasks if isinstance(raw_tasks, str) else ""  # NaN: dataset-only refs
+        tasks = tuple(int(t) for t in raw_tasks.split(";") if t)
         family = r.get("family_id")
         entries.append(ManifestEntry(
             dataset_key=r["dataset_key"],

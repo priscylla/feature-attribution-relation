@@ -161,6 +161,9 @@ def test_manifest_from_inventory_roundtrip(tmp_path):
     }, {"dataset_key": "openml-1", "eligibility": "excluded"}])
     entries = manifest_entries(inv, test_frac=0.2)
     assert len(entries) == 1
+    no_tasks = inv.copy()
+    no_tasks.loc[0, "task_ids"] = float("nan")  # found via an OpenML dataset query only
+    assert manifest_entries(no_tasks, test_frac=0.2)[0].task_ids == ()
     e = entries[0]
     assert e.expected_test_size == 920 and e.expected_test_minority == 363
     assert e.sources == ("openml-cc18", "tabzilla") and e.task_ids == (43, 9946)
