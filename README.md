@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1, milestones M0–M2 complete**; benchmark-v1 finalised ([docs/datasets/benchmark-v1.md](docs/datasets/benchmark-v1.md)). Models, attributions and agreement metrics come in M3–M6.
+Status: **Phase 1, milestones M0–M2 complete**; benchmark finalisation in progress (latest: consolidated benchmark-v4, [docs/datasets/benchmark-v4-draft.md](docs/datasets/benchmark-v4-draft.md)). Models, attributions and agreement metrics come in M3–M6 (M3 awaits approval).
 
 ## Setup
 

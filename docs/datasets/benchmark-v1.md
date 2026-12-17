@@ -94,7 +94,7 @@ Columns:
 
 **Unresolved convention (C4).** MiniBooNE: 468 rows have −999 in all 50 features (457 background, 11 signal), undocumented; dataset rule `unresolved`.
 
-**Versions (C9).** HIGGS 23512 is kept and verified: all 98,049 complete rows occur, permuted, among the first 98,060 rows of the UCI HIGGS file. One row has 9 trailing values missing, consistent with a truncated record; it is kept and median-imputed. HIGGS 42769 (1M rows) is excluded.
+**Versions (C9).** HIGGS 23512 is kept and verified: all 98,049 complete rows occur, permuted, among the first 98,060 rows of the UCI HIGGS file. One row has 9 trailing values missing, consistent with a truncated record; it was initially kept and median-imputed. *(Corrected 2026-12-17: the row is removed by a documented dataset rule instead, as preferred by the project lead; see ADR-008 amendment.)* HIGGS 42769 (1M rows) is excluded.
 
 **Flags resolved with evidence (C10):**
 - **Class-sorted files:** MagicTelescope, spambase, qsar-biodeg and wilt are stored sorted by class (runs-test z ≪ 0). Rows are independent, and the random stratified split removes the ordering. wilt consists of segments of one remote-sensing image, so residual spatial dependence cannot be excluded (a limitation).

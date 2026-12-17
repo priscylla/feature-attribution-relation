@@ -157,3 +157,21 @@ Partitions are actual pipeline results: grouped splits, the 100,000-row training
    - 41 UCI datasets without a declared target were decided from documentation or target-independent criteria.
 7. **UCI catalogue scope:** only the 210 UCI datasets exposed by the list API with downloadable `data.csv` were screened, not the full UCI archive; older datasets without Python access are not covered. Most of those are present on OpenML.
 8. **Snapshot provenance:** the final run's working tree differed from the commit only in the ADR text.
+
+## 6. Final verification checks (2026-12-17, requested by the project lead)
+
+| Check | Result |
+|---|---|
+| **Diabetic Retinopathy Debrecen: binary predictors** | **Pass.** `quality`, `pre_screening` and `am_fm_classification` are declared *Binary* (not categorical) by UCI and take values 0/1. ADR-002 allows two-valued numeric indicators. |
+| **Diabetic Retinopathy Debrecen: classifier-derived predictor (AM/FM)** | **Pass (no leakage evidence).** The DR rate is 50.1% when `am_fm_classification` = 1 and 54.6% when it is 0, i.e. almost independent of the label, and no feature exceeds a univariate AUC of 0.66. These are univariate leakage diagnostics only, not used for selection. |
+| **Diabetic Retinopathy Debrecen: patient-level dependence** | **Fail (documented).** See below. |
+| **Electrical-grid stability: `stab` not a predictor** | **Pass.** Predictors are tau1–4, p1–4 and g1–4; `stab` is absent. Note that p1 = −(p2 + p3 + p4) exactly (power balance), an exact linear dependency among predictors (see limitations). |
+| **APSFailure: merging original train/test** | **Pass, with a caveat.** No feature differs between the original parts (169 KS tests, none significant after Bonferroni; max D = 0.023; missingness 8.3% vs 8.4%), so both parts are samples of the same truck population. The parts used different class quotas (1.67% vs 2.34% positives, z = 5.7), which only shifts the class prior of the merged data. |
+| **HIGGS review entry** | **Corrected** (review v12): the truncated record is removed by dataset rule, not imputed. The benchmark-v1 document carries a correction note. |
+
+**Why the patient-level check fails.** The Messidor documentation (ADCIS, Messidor-2 page) states: "In the original Messidor dataset, some fundus images came in pairs, some others were single. Messidor-Original consists of all image pairs from the original Messidor dataset, that is 529 examinations (1058 images)."
+- About 1,058 of the 1,200 source images are therefore the two eyes of one patient examination.
+- Patient identifiers were discarded, and the UCI feature table has no image names, so the pairs cannot be reconstructed for a patient-grouped split. A random split places both eyes of many patients in different partitions, which creates correlated observations across training and evaluation.
+- The Messidor errata also list 13 duplicate image pairs, two with inconsistent grades.
+
+**This dataset is not excluded without the project lead's decision.** If excluded, the benchmark has **22 datasets and 18 independent units** (14 empirical datasets = 11 units, 5 artificial = 4, 3 simulated = 3).

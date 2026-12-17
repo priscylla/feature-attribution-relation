@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 11
+review_version: 12
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -269,8 +269,9 @@ decisions:
   reason: HIGGS version preferred by the project lead; provenance verified. The predefined split in the
     description refers to the full UCI file and is not used (our own stratified split applies).
   evidence: All 98,049 complete rows of openml-23512 occur (permuted) among the first 98,060 rows of UCI
-    HIGGS.csv.gz (Monte Carlo events, generated independently). One row has its last 9 values missing,
-    consistent with a truncated record; it is retained and imputed with train-only medians.
+    HIGGS.csv.gz (Monte Carlo events, generated independently). One row (instance 98049) has its last
+    9 values missing, consistent with a truncated record; it is removed by the dataset rule exclude_instances
+    (dataset rules v5; verified recovery from the UCI file was possible but not used).
 - dataset_key: openml-42769
   decision: exclude
   criteria:
