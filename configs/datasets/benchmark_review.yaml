@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 3
+review_version: 4
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -362,3 +362,340 @@ decisions:
   - review_quality:possible_sentinel_codes
   reason: The single value 999 is the maximum of the documented integer range of this artificial dataset.
   evidence: All MADELON values lie in [0, 999]; 999 occurs in one cell.
+- dataset_key: openml-293
+  decision: exclude
+  criteria:
+  - C1
+  - C2
+  reason: LibSVM binary version of covertype (multi-class target binarised upstream; one-hot soil/wilderness
+    indicators).
+  evidence: 'Description: ''the famous covertype dataset in its binary version ... (called covtype.binary
+    there)''; citation given ''For the binarization: R. Collobert, S. Bengio, and Y. Bengio (2002)''.'
+- dataset_key: openml-354
+  decision: exclude
+  criteria:
+  - C1
+  reason: Multi-class poker-hand target binarised upstream.
+  evidence: 'Description: ''-relabel classes 0=positive class and 1,2,...9=negative class''.'
+- dataset_key: openml-357
+  decision: exclude
+  criteria:
+  - C1
+  reason: Multi-class SensIT vehicle target binarised upstream.
+  evidence: 'Description: ''-relabel classes 1,2=positive class and 3=negative class''.'
+- dataset_key: openml-1242
+  decision: exclude
+  criteria:
+  - C1
+  - C9
+  reason: Normalised copy of the binarised SensIT vehicle data (same 98,528 rows as openml-357).
+  evidence: 'Description: ''Normalized version of vehicle dataset''; related group with openml-357; same
+    size and class counts.'
+- dataset_key: openml-1040
+  decision: exclude
+  criteria:
+  - C1
+  reason: Multi-class forest cover type binarised upstream (Agnostic Learning vs. Prior Knowledge challenge,
+    SYLVA).
+  evidence: 'Description: ''Derived from the covertype dataset ... We brought it back to a two-class classification
+    problem (classifying Ponderosa pine vs. everything else)''.'
+- dataset_key: openml-1046
+  decision: exclude
+  criteria:
+  - C10
+  reason: Time-to-event data with an identifier (start/end times, event indicator); not independent cross-sectional
+    observations.
+  evidence: Predictors are id, start, end, event and size; target 'state' (PROMISE mozilla4, Koru 2007).
+- dataset_key: openml-1216
+  decision: exclude
+  criteria:
+  - C2
+  - C9
+  reason: 'KDD Cup 2012 click data: hashed identifier features and an undocumented subsample.'
+  evidence: 'Description: ''Data on predicting clicks on ads in a search engine''; later versions of this
+    dataset document majority-class downsampling of the KDD Cup 2012 data.'
+- dataset_key: openml-1219
+  decision: exclude
+  criteria:
+  - C9
+  reason: Documented artificial rebalancing (majority-class downsampling) of KDD Cup 2012 data.
+  evidence: 'Description: ''subsampled to 1% ... downsampling the majority class (click=0) so that the
+    target feature is reasonably balanced (5 to 1)''.'
+- dataset_key: openml-1220
+  decision: exclude
+  criteria:
+  - C9
+  reason: Documented artificial rebalancing (majority-class downsampling) of KDD Cup 2012 data.
+  evidence: 'Description: ''0.1% balanced subsample ... downsampling the majority class''.'
+- dataset_key: openml-42717
+  decision: exclude
+  criteria:
+  - C9
+  reason: Documented artificial rebalancing (majority-class downsampling) of KDD Cup 2012 data.
+  evidence: 'Description: ''0.1% balanced subsample ... downsampling the majority class''.'
+- dataset_key: openml-45556
+  decision: exclude
+  criteria:
+  - C2
+  - C9
+  reason: Subset of KDD Cup 2012 click data consisting mostly of identifier features.
+  evidence: 'Description: ''This dataset mostly contains IDs that should be looked up in other files that
+    are not on OpenML''.'
+- dataset_key: openml-1241
+  decision: exclude
+  criteria:
+  - C9
+  reason: Normalised copy of cod-rna (openml-351).
+  evidence: 'Description: ''Normalized form of codrna (351)''.'
+- dataset_key: openml-1504
+  decision: exclude
+  criteria:
+  - C1
+  reason: Seven-class steel-plate fault type reduced to a binary target upstream.
+  evidence: 'Description: ''A dataset of steel plates'' faults, classified into 7 different types ...
+    7 binary features indicating the type of fault''; the OpenML target is binary.'
+- dataset_key: openml-1566
+  decision: exclude
+  criteria:
+  - C9
+  reason: Second upload of the noiseless hill-valley data; openml-1479 (in TabZilla) is used.
+  evidence: 'Description: ''Hill valley dataset. A noiseless version of the data set''; original ''http://www.openml.org/d/1479''.'
+- dataset_key: openml-1597
+  decision: exclude
+  criteria:
+  - C10
+  reason: Credit-card transactions over two days with a time feature; temporal dependence cannot be excluded
+    under a random split.
+  evidence: 'Description: ''transactions that occurred in two days''; the predictors include ''Time''
+    (seconds elapsed).'
+- dataset_key: openml-42397
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: Re-upload of the credit-card fraud data (openml-1597).
+  evidence: Same 284,807 transactions over two days (description cites Dal Pozzolo et al. 2015).
+- dataset_key: openml-40922
+  decision: exclude
+  criteria:
+  - C10
+  reason: Accelerometer/gyroscope time series sampled at ~5.4 Hz; consecutive samples are dependent.
+  evidence: 'Description: ''sensor data collected from the accelerometer and gyroscope ... in 10 seconds
+    intervals and ~5.4/second frequency''.'
+- dataset_key: openml-41964
+  decision: exclude
+  criteria:
+  - C1
+  reason: Binary task derived from multi-class USPS digits (classes 6 and 9 only).
+  evidence: 'Description: ''Binarized version of the USPS dataset ... Only instances with class labels
+    6 and 9''.'
+- dataset_key: openml-42477
+  decision: exclude
+  criteria:
+  - C2
+  reason: Integer-coded categorical predictors (gender, education, marital status).
+  evidence: 'UCI attribute documentation (Yeh and Lien 2009): X2 gender (1 = male; 2 = female), X3 education
+    (1-4), X4 marital status (1-3).'
+- dataset_key: openml-43551
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: Simulated data derived from a real company's records, organised as employee panel data.
+  evidence: 'Description: ''These are simulated data based on employee turnover data in a real technology
+    company''.'
+- dataset_key: openml-44095
+  decision: exclude
+  criteria:
+  - C9
+  reason: Re-upload of spambase (openml-44).
+  evidence: Name 'spambase_reproduced'; identical size, class counts and description.
+- dataset_key: openml-47153
+  decision: exclude
+  criteria:
+  - C9
+  reason: Re-upload of spambase (openml-44) for the SOAK paper.
+  evidence: 'Description: ''spam data in SOAK paper by Hocking et al.''; identical size and class counts.'
+- dataset_key: openml-45570
+  decision: exclude
+  criteria:
+  - C9
+  reason: Another version of HIGGS; openml-23512 is preferred and verified (ADR-008).
+  evidence: Full 11,000,000-row UCI HIGGS file; related group with openml-23512.
+- dataset_key: openml-45578
+  decision: exclude
+  criteria:
+  - C1
+  reason: Binarised regression target (California housing).
+  evidence: 'Description: ''Binarized version of the California Housing Dataset ... obtained from Luis
+    Torgo''s collection of regression datasets''.'
+- dataset_key: openml-46362
+  decision: exclude
+  criteria:
+  - C9
+  reason: Origin and construction undocumented.
+  evidence: 'Description gives no source: ''customer data for a classification task to predict churn''.'
+- dataset_key: openml-46363
+  decision: exclude
+  criteria:
+  - C9
+  reason: Origin and construction undocumented (second version of openml-46362).
+  evidence: Same description and size as openml-46362.
+- dataset_key: openml-46371
+  decision: exclude
+  criteria:
+  - C9
+  reason: Origin and construction undocumented (relabelled subset of the churn data).
+  evidence: 'Description: ''An updated version of the Customer Churn dataset''; 35,000 of 175,028 rows,
+    no source.'
+- dataset_key: openml-46502
+  decision: exclude
+  criteria:
+  - C9
+  reason: Origin and preprocessing undocumented.
+  evidence: 'Description: ''A dataset for binary classification of credit approval status'' without source;
+    50 predictors.'
+- dataset_key: openml-46503
+  decision: exclude
+  criteria:
+  - C9
+  reason: Origin and preprocessing undocumented (second version of openml-46502).
+  evidence: Same description and size as openml-46502.
+- dataset_key: openml-46517
+  decision: exclude
+  criteria:
+  - C9
+  reason: Undocumented preprocessing of the Kaggle HMEQ data.
+  evidence: 'Name ''HMEQ_Data_Preprocessed''; description: ''uploaded from kaggle'' without describing
+    the preprocessing.'
+- dataset_key: openml-46526
+  decision: exclude
+  criteria:
+  - C9
+  reason: Synthetic data generated with SMOTENC from a credit-risk dataset.
+  evidence: 'Description: ''a synthetic version inspired by the original Credit Risk dataset ... SMOTENC
+    was used to simulate new data points''.'
+- dataset_key: openml-46563
+  decision: exclude
+  criteria:
+  - C9
+  reason: Synthetic loan-approval data (version of openml-46526).
+  evidence: 'Description: ''a synthetic version inspired by the original Credit Risk dataset''.'
+- dataset_key: openml-46565
+  decision: exclude
+  criteria:
+  - C9
+  reason: Synthetic loan-approval data (version of openml-46526).
+  evidence: 'Description: ''a synthetic version inspired by the original Credit Risk dataset''.'
+- dataset_key: openml-46527
+  decision: exclude
+  criteria:
+  - C1
+  reason: Binary class derived from a continuous outcome (yearly stock price variation).
+  evidence: 'Description: ''two class labels: 1. PRICE VAR [%] ... 2. class: Binary classification'' derived
+    from the price variation.'
+- dataset_key: openml-46567
+  decision: exclude
+  criteria:
+  - C1
+  - C9
+  reason: Re-upload of the US stocks financial indicators (binary class derived from price variation).
+  evidence: Same content and size as openml-46527.
+- dataset_key: openml-46801
+  decision: exclude
+  criteria:
+  - C1
+  - C2
+  reason: Target thresholded from income; integer-coded categorical PUMS predictors.
+  evidence: 'Description: ACSIncome (Ding et al. 2021) predicts ''whether an individual''s income is above
+    $50,000''; predictors documented in the PUMS data dictionary include categorical codes (occupation,
+    place of birth, relationship, sex, race).'
+- dataset_key: openml-46802
+  decision: exclude
+  criteria:
+  - C2
+  reason: Integer-coded categorical PUMS predictors.
+  evidence: ACSPublicCoverage (Ding et al. 2021); predictors documented in the PUMS data dictionary include
+    categorical codes.
+- dataset_key: openml-46841
+  decision: exclude
+  criteria:
+  - C2
+  reason: Survey codes and bucketed categories (BRFSS 2014).
+  evidence: 'Description: ''Was there any data preprocessing performed? Bucketing of age''; BRFSS codebook
+    categories for income and education.'
+- dataset_key: openml-46876
+  decision: exclude
+  criteria:
+  - C2
+  - C9
+  reason: Identifier and categorical survey codes; columns removed by the uploader.
+  evidence: 'Description: ''We proceded to delete them or ignoring''; predictors include Survey_id, Ville_id,
+    sex, education_level.'
+- dataset_key: openml-46908
+  decision: exclude
+  criteria:
+  - C9
+  reason: TabArena re-upload of APSFailure; openml-41138 (in AMLB and TabZilla) is used.
+  evidence: 'Description: ''curated for TabArena''; original source IDA2016Challenge, identical size and
+    class counts.'
+- dataset_key: openml-46979
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: TabArena re-upload of jm1 (openml-1053, excluded for duplicate and conflicting records).
+  evidence: 'Description: ''Original Data Source: https://www.openml.org/d/1053''.'
+- dataset_key: openml-46929
+  decision: exclude
+  criteria:
+  - C9
+  reason: TabArena re-upload of GiveMeSomeCredit; the earliest upload openml-45577 is used.
+  evidence: 'Description: ''Original Data Source: https://www.kaggle.com/competitions/GiveMeSomeCredit'';
+    identical size and class counts.'
+- dataset_key: openml-46930
+  decision: exclude
+  criteria:
+  - C1
+  - C9
+  reason: Binary label of undocumented construction.
+  evidence: 'TabArena curation note: ''we were not able to inverse the original ordinal encoding of the
+    label'' (derived from openml-45538).'
+- dataset_key: openml-47150
+  decision: exclude
+  criteria:
+  - C10
+  reason: Spatio-temporal subsets designed for SOAK evaluation.
+  evidence: 'Description: ''subset_type=time/space''.'
+- dataset_key: openml-47151
+  decision: exclude
+  criteria:
+  - C10
+  reason: Spatio-temporal subsets designed for SOAK evaluation.
+  evidence: 'Description: ''subset_type=time/space''.'
+- dataset_key: openml-47152
+  decision: exclude
+  criteria:
+  - C10
+  reason: Spatio-temporal subsets designed for SOAK evaluation.
+  evidence: 'Description: ''subset_type=time/space''.'
+- dataset_key: openml-48184
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: Synthetic stress test with grouped entities and a prescribed group-disjoint protocol.
+  evidence: 'Description: ''Synthetic property-listing pair stress test ... 600 invented building/entity
+    groups ... Use the group-disjoint split column''.'
+flag_decisions:
+- flag: review_provenance:benchmark_transformed
+  decision: exclude
+  criteria:
+  - C9
+  reason: Version transformed by the Grinsztajn et al. benchmark preprocessing (the description states
+    it was 'transformed in the same way'); the untransformed original is preferred or, where unavailable,
+    the task is not eligible.
+  evidence: 'Grinsztajn et al. (2022, NeurIPS Datasets and Benchmarks, sec. 3.2) document the benchmark
+    transformations: binarisation of multi-class targets (two most numerous classes), class balancing
+    (''we keep half of samples in each class''), removal of rows with missing data, of categorical features
+    (numerical benchmarks) and of numerical features with fewer than 10 unique values, and truncation.'

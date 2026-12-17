@@ -61,7 +61,7 @@ def test_find_related_groups_duplicates_and_keeps_distinct_apart():
     assert gid["openml-1"] == gid["openml-2"]       # same name + same features
     assert gid["openml-3"] == gid["openml-4"]       # feature overlap 0.9
     assert gid["openml-6"] == gid["openml-7"]       # identical data
-    assert "openml-5" in gid                       # same shape+target counts as 6/7
+    assert "openml-5" not in gid                   # shape+target counts alone do not link
     assert len({gid["openml-1"], gid["openml-3"], gid["openml-6"]}) == 3
     reasons = pairs.set_index(["key_a", "key_b"]).reasons.to_dict()
     assert "identical_data" in reasons[("openml-6", "openml-7")]
@@ -321,3 +321,11 @@ def test_tier3_applies_rules_before_missingness_and_keeps_description_flags(tmp_
     r5 = out.loc["openml-5"]
     assert "review_provenance:temporal" in r5.review_notes
     assert r5.positive_label == "a" and r5.positive_rule == "minority"
+
+
+def test_shape_and_target_alone_do_not_link_datasets():
+    recs = [DatasetRecord(f"openml-{i}", f"subsample_{i}_of_something_{i * 7}", 2000, 10,
+                          (1000, 1000), frozenset({f"feat{i}_{k}a" for k in range(10)}))
+            for i in range(1, 6)]
+    pairs, groups = find_related(recs)
+    assert pairs.empty and groups.empty

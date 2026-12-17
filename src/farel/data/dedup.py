@@ -10,7 +10,10 @@ Rules (each applied only when both records carry the needed fields):
   next rule, skipped when feature names are mostly placeholders (V1, x2, ...)
 * ``high_feature_overlap``  Jaccard of feature-name sets >= threshold (subsets,
   feature-removed copies)
-* ``same_shape_and_target`` same n_instances, n_features and class counts
+* ``same_shape_and_target`` same n_instances, n_features and class counts.
+  Supporting evidence only: it is reported alongside another rule but never
+  links two datasets by itself (at the scale of all OpenML uploads, many
+  unrelated fixed-size subsamples share shape and class counts).
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+STRONG_RULES = ("same_normalized_name", "identical_data", "same_feature_names",
+                "high_feature_overlap")
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
 # Placeholder feature names (V1, x003, att12, ...) carry no information about
 # dataset identity; name-based rules are skipped for such feature sets.
@@ -140,7 +145,7 @@ def find_related(
     for i in range(len(recs)):
         for j in range(i + 1, len(recs)):
             reasons = _pair_reasons(recs[i], recs[j], jaccard_threshold)
-            if reasons:
+            if any(r.startswith(STRONG_RULES) for r in reasons):
                 pair_rows.append({"key_a": recs[i].key, "key_b": recs[j].key,
                                   "reasons": ";".join(reasons)})
                 parent[find(i)] = find(j)

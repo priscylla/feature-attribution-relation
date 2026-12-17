@@ -6,6 +6,9 @@ during benchmark finalisation:
 * ``decisions``: per dataset, ``exclude`` (with the criteria it fails) or
   ``include`` (resolving named review flags), always with a reason and
   evidence.
+* ``flag_decisions``: one documented decision applied to every dataset that
+  carries a given review flag (e.g. all versions documented as transformed by
+  a benchmark's preprocessing). Individual decisions take precedence.
 * ``families``: groups of related but distinct datasets (e.g. projects sharing
   one metric schema), kept for clustered statistical analyses.
 
@@ -42,6 +45,14 @@ class ReviewDecision(FrozenConfig):
         return self
 
 
+class FlagDecision(FrozenConfig):
+    flag: str = Field(description="Review-flag prefix (e.g. review_provenance:...)")
+    decision: Literal["exclude"] = "exclude"
+    criteria: tuple[str, ...] = Field(min_length=1)
+    reason: str = Field(min_length=3)
+    evidence: str = Field(min_length=3)
+
+
 class DatasetFamily(FrozenConfig):
     family_id: str
     description: str = Field(min_length=3)
@@ -51,6 +62,7 @@ class DatasetFamily(FrozenConfig):
 class BenchmarkReview(FrozenConfig):
     review_version: int = Field(ge=0)
     decisions: tuple[ReviewDecision, ...] = ()
+    flag_decisions: tuple[FlagDecision, ...] = ()
     families: tuple[DatasetFamily, ...] = ()
 
     @model_validator(mode="after")
@@ -99,7 +111,14 @@ def apply_review(inventory: pd.DataFrame, review: BenchmarkReview) -> pd.DataFra
         inv.loc[idx, "family_id"] = review.family_of(key)
         d = review.decision(key)
         if d is None:
-            continue
+            notes = _split(r.get("review_notes"))
+            rule = next((f for f in review.flag_decisions
+                         if any(n.startswith(f.flag) for n in notes)), None)
+            if rule is None or r.get("eligibility") == "excluded":
+                continue
+            d = ReviewDecision(dataset_key=key, decision="exclude", criteria=rule.criteria,
+                               reason=f"[flag rule {rule.flag}] {rule.reason}",
+                               evidence=rule.evidence)
         inv.loc[idx, "review_decision"] = f"{d.decision}: {d.reason}"
         if d.decision == "exclude":
             tag = f"review_excluded:{'+'.join(d.criteria)}"

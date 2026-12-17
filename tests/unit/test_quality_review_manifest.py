@@ -196,3 +196,31 @@ def test_documented_description_is_not_flagged_as_undocumented():
             "is diverse: advertisements for products and websites, make money fast schemes, "
             "chain letters. Our collection of spam e-mails came from our postmaster.")
     assert description_checks(text, "spambase") == ([], [])
+
+
+def test_flag_decisions_apply_unless_an_individual_decision_exists():
+    from farel.data.review import FlagDecision
+
+    inv = pd.DataFrame({
+        "dataset_key": ["openml-1", "openml-2", "openml-3"],
+        "eligibility": ["pending_data_checks"] * 3,
+        "reasons": ["", "", ""],
+        "review_notes": ["review_provenance:benchmark_transformed", "",
+                         "review_provenance:benchmark_transformed"],
+        "excluded_at_tier": ["", "", ""],
+    })
+    review = BenchmarkReview(
+        review_version=1,
+        flag_decisions=(FlagDecision(flag="review_provenance:benchmark_transformed",
+                                     criteria=("C9",), reason="documented transformation",
+                                     evidence="paper section"),),
+        decisions=(ReviewDecision(dataset_key="openml-3", decision="include",
+                                  resolves=("review_provenance:benchmark_transformed",),
+                                  reason="verified untransformed", evidence="evidence"),),
+    )
+    out = apply_review(inv, review).set_index("dataset_key")
+    assert out.loc["openml-1", "eligibility"] == "excluded"
+    assert out.loc["openml-1", "reasons"] == "review_excluded:C9"
+    assert out.loc["openml-1", "review_decision"].startswith("exclude: [flag rule")
+    assert out.loc["openml-2", "eligibility"] == "pending_data_checks"
+    assert out.loc["openml-3", "eligibility"] == "pending_data_checks"  # individual wins
