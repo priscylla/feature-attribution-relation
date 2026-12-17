@@ -28,8 +28,15 @@ from farel.config.loading import load_yaml
 from farel.data.dedup import DatasetRecord, find_related
 from farel.data.eligibility import tier1_reasons, tier2_reasons, tier3_reasons
 from farel.data.feature_types import FeatureOverrides, summarise_typing, type_features
-from farel.data.rules import UNRESOLVED_REASON, DatasetRules
+from farel.data.quality import (
+    QualityThresholds,
+    data_quality,
+    description_checks,
+    quality_flags,
+)
+from farel.data.rules import UNRESOLVED_REASON, DatasetRules, apply_sentinels
 from farel.data.specs import EligibilityCriteria, FeatureTypingConfig
+from farel.data.target import encode_binary_target
 
 # --------------------------------------------------------------------------- config
 
@@ -158,6 +165,10 @@ class OpenMLMetadataProvider:
             return [str(s) for s in v]
 
         return {
+            "description": ds.description,
+            "md5_checksum": getattr(ds, "md5_checksum", None),
+            "upload_date": str(getattr(ds, "upload_date", None)),
+            "original_data_url": getattr(ds, "original_data_url", None),
             "default_target": ds.default_target_attribute,
             "row_id_attribute": ds.row_id_attribute,
             "ignore_attributes": as_list(ds.ignore_attribute),
@@ -190,7 +201,13 @@ def summarise_feature_metadata(
     tgt = by_name[target]
     n_missing = sum(f["n_missing"] for f in predictors)
     cells = (n_instances or 0) * len(predictors)
+    desc_exclusions, desc_flags = description_checks(meta.get("description"))
     return {
+        "description_exclusions": desc_exclusions,
+        "description_flags": desc_flags,
+        "md5_checksum": meta.get("md5_checksum"),
+        "upload_date": meta.get("upload_date"),
+        "original_data_url": meta.get("original_data_url"),
         "target": target,
         "target_is_default": target == meta.get("default_target"),
         "target_n_classes": len(tgt["nominal_values"]) if tgt["nominal_values"] else None,
@@ -313,7 +330,7 @@ def build_inventory(
         t1 = tier1_reasons(
             {"status": m.get("status"), "task_types": task_types, "n_classes": m.get("n_classes"),
              "target_is_default": True if not task_types else None,
-             "n_instances": m.get("n_instances")},
+             "n_instances": m.get("n_instances"), "minority_size": m.get("minority_size")},
             config.criteria,
         )
         reasons += t1
@@ -321,6 +338,7 @@ def build_inventory(
         mn, mj = m.get("minority_size"), m.get("majority_size")
         if mn is not None and mj is not None and mn == mn and mj == mj and (mn + mj) > 0:
             row["minority_fraction"] = float(mn) / float(mn + mj)
+        description_flags: list[str] = []
         if run_tier2 and m:
             try:
                 fmeta = provider.dataset_features(did)
@@ -332,7 +350,11 @@ def build_inventory(
             n_nominal = len(fsum.get("nominal_predictors", []) or [])
             n_unsupported = len(fsum.get("unsupported_predictors", []) or [])
             n_pred = fsum.get("n_predictors")
+            description_flags = list(fsum.get("description_flags", []))
             row.update({
+                "md5_checksum": fsum.get("md5_checksum"),
+                "upload_date": fsum.get("upload_date"),
+                "original_data_url": fsum.get("original_data_url"),
                 "target": fsum.get("target", target),
                 "target_is_default": fsum.get("target_is_default"),
                 "target_n_classes": fsum.get("target_n_classes"),
@@ -359,7 +381,7 @@ def build_inventory(
             (tier for tier, rs in (("resolution", resolution_reasons), ("tier1", t1),
                                    ("tier2", t2), ("rules", rule_reasons)) if rs), "")
         row["reasons"] = _join(reasons)
-        row["review_notes"] = ""
+        row["review_notes"] = _join(description_flags)
         row["checks_completed"] = "tier1;tier2" if run_tier2 else "tier1"
         row["eligibility"] = "excluded" if reasons else "pending_data_checks"
         rows.append(row)
@@ -469,11 +491,18 @@ def run_data_checks(
     feature_overlap_threshold: float = 0.8,
     only_keys: Iterable[str] | None = None,
     progress: Callable[[str], None] | None = None,
+    rules: DatasetRules | None = None,
+    thresholds: QualityThresholds | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Tier 3: load data for ``pending_data_checks`` candidates and type features.
+    """Tier 3: load data for ``pending_data_checks`` candidates and check it.
 
-    ``load(data_id, target)`` returns (X, y_raw, source_types).
+    ``load(data_id, target)`` returns (X, y_raw, source_types). Documented
+    missing-value sentinels are applied before missingness and typing are
+    evaluated. Quality checks (duplicates, row-order dependence, non-finite
+    values) add review flags; existing (description) flags are kept.
     """
+    rules = rules or DatasetRules(rules_version=0)
+    thresholds = thresholds or QualityThresholds()
     from farel.data.dedup import data_fingerprint
 
     log = progress or (lambda _msg: None)
@@ -496,13 +525,44 @@ def run_data_checks(
                 "excluded", f"load_failed:{type(exc).__name__}"
             ]
             continue
+        keep = ~y_raw.isna().to_numpy()
+        X, y_raw = X.loc[keep].reset_index(drop=True), y_raw.loc[keep].reset_index(drop=True)
+        X, _ = apply_sentinels(X, rules.for_dataset(r["dataset_key"]))
         feats = type_features(X, source_types, typing_config,
                               overrides.for_dataset(r["dataset_key"]))
         summary = summarise_typing(feats)
         exclusions, review = tier3_reasons(summary, len(X), criteria)
-        k = y_raw.dropna().astype(str).nunique()
+        k = y_raw.astype(str).nunique()
         if criteria.require_binary_target and k != 2:
             exclusions.append(f"not_binary_target:{k}_classes")
+        counts = y_raw.astype(str).value_counts()
+        minority = int(counts.min()) if len(counts) else 0
+        if criteria.min_minority_instances is not None and minority < \
+                criteria.min_minority_instances:
+            exclusions.append(f"too_few_minority_instances:{minority}")
+        missing_eff = float(X.isna().to_numpy().mean()) if X.size else 0.0
+        if criteria.max_missing_rate is not None and missing_eff > criteria.max_missing_rate:
+            exclusions.append(f"missing_rate_above_max:{missing_eff:.3f}")
+        quality = data_quality(X, y_raw)
+        review = review + quality_flags(quality, thresholds)
+        previous = [n for n in str(r.get("review_notes") or "").split(";")
+                    if n and n.startswith("review_provenance:")]
+        review = previous + review
+        for qk, qv in quality.items():
+            inv.loc[idx, f"q_{qk}"] = qv
+        inv.loc[idx, "missing_rate_effective"] = missing_eff
+        rule = rules.for_dataset(r["dataset_key"])
+        doc = rule.positive_class if rule is not None else None
+        try:
+            _, _, tinfo = encode_binary_target(
+                y_raw, documented_positive=doc.label if doc else None,
+                documented_source=doc.source if doc else None)
+            inv.loc[idx, "positive_label"] = tinfo["positive_label"]
+            inv.loc[idx, "positive_rule"] = tinfo["rule"]
+        except ValueError:
+            pass
+        inv.loc[idx, "minority_count"] = minority
+        inv.loc[idx, "n_binary_features"] = summary.n_binary
         inv.loc[idx, "data_hash"] = data_fingerprint(X, y_raw.astype(str))
         inv.loc[idx, "feature_names"] = json.dumps(list(map(str, X.columns)))
         inv.loc[idx, "reasons"] = _join(exclusions)

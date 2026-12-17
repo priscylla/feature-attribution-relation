@@ -1,0 +1,121 @@
+"""Benchmark manifest: the exact datasets and versions used in experiments (ADR-008).
+
+The manifest is produced from the reviewed inventory and committed. Experiments
+read it (``BenchmarkManifest.data_build_config``) instead of re-running dataset
+discovery, so the benchmark cannot drift when OpenML collections change.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+import pandas as pd
+import yaml
+from pydantic import Field, model_validator
+
+from farel.config.base import FrozenConfig
+from farel.config.loading import load_yaml
+from farel.data.pipeline import DataBuildConfig
+from farel.data.specs import (
+    EligibilityCriteria,
+    EvalSubsetConfig,
+    OpenMLDatasetSpec,
+    SplitConfig,
+)
+
+
+class ManifestEntry(FrozenConfig):
+    dataset_key: str
+    data_id: int
+    name: str
+    version: int
+    md5_checksum: str | None
+    upload_date: str | None
+    target: str
+    positive_label: str
+    positive_rule: str
+    n_instances: int
+    n_features: int
+    minority_count: int
+    minority_fraction: float
+    missing_rate_effective: float
+    expected_test_size: int
+    expected_test_minority: int
+    family_id: str | None = None
+    sources: tuple[str, ...]
+    task_ids: tuple[int, ...] = ()
+    notes: str | None = None
+
+
+class BenchmarkManifest(FrozenConfig):
+    manifest_id: str
+    status: Literal["final", "draft"]
+    created_at_utc: str
+    description: str
+    criteria: EligibilityCriteria
+    split: SplitConfig
+    eval_subset: EvalSubsetConfig
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    entries: tuple[ManifestEntry, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique(self) -> BenchmarkManifest:
+        keys = [e.dataset_key for e in self.entries]
+        if len(set(keys)) != len(keys):
+            raise ValueError("Duplicate datasets in manifest")
+        return self
+
+    def dataset_specs(self) -> tuple[OpenMLDatasetSpec, ...]:
+        return tuple(OpenMLDatasetSpec(data_id=e.data_id, target=e.target) for e in self.entries)
+
+    def data_build_config(self) -> DataBuildConfig:
+        return DataBuildConfig(datasets=self.dataset_specs(), splits=(self.split,),
+                               eval_subset=self.eval_subset)
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> BenchmarkManifest:
+        return cls.model_validate(load_yaml(path))
+
+    def to_yaml(self, path: str | Path, header: str = "") -> None:
+        text = yaml.safe_dump(self.model_dump(mode="json"), sort_keys=False, width=100,
+                              allow_unicode=True)
+        Path(path).write_text(header + text, encoding="utf-8")
+
+
+def _num(v: Any, default: float = 0.0) -> float:
+    return float(v) if v is not None and v == v else default
+
+
+def manifest_entries(inventory: pd.DataFrame, test_frac: float) -> list[ManifestEntry]:
+    """Entries for every ``eligible`` row of a reviewed inventory."""
+    rows = inventory[inventory.eligibility == "eligible"].sort_values("data_id")
+    entries = []
+    for r in rows.to_dict("records"):
+        n = int(r["n_instances"])
+        minority = int(r["minority_count"])
+        tasks = tuple(int(t) for t in str(r.get("task_ids") or "").split(";") if t)
+        family = r.get("family_id")
+        entries.append(ManifestEntry(
+            dataset_key=r["dataset_key"],
+            data_id=int(r["data_id"]),
+            name=str(r["name"]),
+            version=int(r["version"]),
+            md5_checksum=r.get("md5_checksum") if isinstance(r.get("md5_checksum"), str) else None,
+            upload_date=r.get("upload_date") if isinstance(r.get("upload_date"), str) else None,
+            target=str(r["target"]),
+            positive_label=str(r["positive_label"]),
+            positive_rule=str(r["positive_rule"]),
+            n_instances=n,
+            n_features=int(r["n_predictors"]),
+            minority_count=minority,
+            minority_fraction=round(minority / n, 6),
+            missing_rate_effective=round(_num(r.get("missing_rate_effective")), 6),
+            expected_test_size=round(n * test_frac),
+            expected_test_minority=round(minority * test_frac),
+            family_id=family if isinstance(family, str) and family else None,
+            sources=tuple(sorted(str(r["source_labels"]).split(";"))),
+            task_ids=tasks,
+            notes=r.get("review_decision") if isinstance(r.get("review_decision"), str) else None,
+        ))
+    return entries

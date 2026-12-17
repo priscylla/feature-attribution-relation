@@ -134,4 +134,9 @@ class EligibilityCriteria(FrozenConfig):
     max_instances: int | None = None
     min_features: int | None = None
     max_features: int | None = None
-    max_missing_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    max_missing_rate: float | None = Field(
+        default=None, ge=0.0, le=1.0,
+        description="Evaluated after documented missing-value conventions are applied")
+    min_minority_instances: int | None = Field(
+        default=None, ge=1,
+        description="Minority-class size; 150 gives an expected test minority of 30 (20% test)")

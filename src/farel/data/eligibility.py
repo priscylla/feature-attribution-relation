@@ -63,6 +63,10 @@ def tier1_reasons(row: Mapping[str, Any], criteria: EligibilityCriteria) -> list
     ):
         reasons.append(f"not_binary_target:{int(n_classes)}_classes")
     reasons += size_reasons(row.get("n_instances"), None, criteria)
+    mn = row.get("minority_size")
+    if criteria.min_minority_instances is not None and _isnum(mn) and \
+            row.get("target_is_default", True) and mn < criteria.min_minority_instances:
+        reasons.append(f"too_few_minority_instances:{int(mn)}")
     return reasons
 
 
@@ -85,6 +89,7 @@ def tier2_reasons(features_meta: Mapping[str, Any], criteria: EligibilityCriteri
     mr = features_meta.get("predictor_missing_rate")
     if criteria.max_missing_rate is not None and _isnum(mr) and mr > criteria.max_missing_rate:
         reasons.append(f"missing_rate_above_max:{mr:.3f}")
+    reasons += list(features_meta.get("description_exclusions", []))
     return reasons
 
 

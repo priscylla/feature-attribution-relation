@@ -290,3 +290,34 @@ def test_run_data_checks_after_csv_roundtrip(tmp_path):
                               FeatureOverrides(), only_keys=["openml-1"])
     row = checked["inventory"].set_index("dataset_key").loc["openml-1"]
     assert row.eligibility == "eligible" and isinstance(row.data_hash, str)
+
+
+def test_tier3_applies_rules_before_missingness_and_keeps_description_flags(tmp_path):
+    from farel.data.rules import DatasetRule, DatasetRules, SentinelRule
+
+    result = build_inventory(_config(tmp_path), FakeProvider(), tmp_path)
+    inv = result["inventory"]
+    inv.loc[inv.dataset_key == "openml-5", "review_notes"] = "review_provenance:temporal"
+    rng = np.random.default_rng(3)
+
+    def load(data_id, target):
+        X = pd.DataFrame({"f1": rng.normal(size=400), "f2": rng.normal(size=400)})
+        if data_id == 1:
+            X.loc[:150, "f1"] = -999.0  # documented sentinel -> 38% of f1 missing
+        y = pd.Series(np.where(np.arange(400) < 120, "a", "b"))
+        return X, y, {"f1": "numeric", "f2": "numeric"}
+
+    rules = DatasetRules(rules_version=1, rules=(DatasetRule(
+        dataset_key="openml-1", missing_value_sentinels=(SentinelRule(
+            features=("f1",), values=(-999.0,), source="codebook"),)),))
+    criteria = EligibilityCriteria(max_missing_rate=0.1, min_minority_instances=150)
+    out = run_data_checks(result, load, criteria, FeatureTypingConfig(), FeatureOverrides(),
+                          rules=rules)["inventory"].set_index("dataset_key")
+    r1 = out.loc["openml-1"]
+    assert r1.eligibility == "excluded"
+    assert "missing_rate_above_max" in r1.reasons
+    assert "too_few_minority_instances:120" in r1.reasons
+    assert r1.missing_rate_effective == pytest.approx(151 / 800)
+    r5 = out.loc["openml-5"]
+    assert "review_provenance:temporal" in r5.review_notes
+    assert r5.positive_label == "a" and r5.positive_rule == "minority"
