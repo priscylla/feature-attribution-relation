@@ -18,7 +18,7 @@ Categorical encoding (one-hot, ordinal, target encoding) and the aggregation of 
 4. **Binary indicators (policy confirmed in plan review):**
    - A numeric feature with exactly two distinct values is allowed and treated as numeric.
    - It is standardised like every other feature, so gradient×input-type methods see a common scale.
-   - It is tagged `binary` in the feature metadata, and each dataset's share of binary features is recorded as a covariate (RQ4).
+   - It is tagged `binary` in the feature metadata, and each dataset's share of binary features is recorded descriptively (it is no longer an explanatory covariate since RQ4 was removed, see ADR-006).
    - A two-valued feature typed *nominal* by OpenML is categorical and excludes the dataset.
    - Rationale: a 0/1 indicator is mathematically identical to its one-hot drop-first encoding, so it introduces no encoding or aggregation ambiguity.
 5. **Non-predictors:** OpenML `row_id_attribute` and `ignore_attribute` columns are removed before typing and are not treated as predictors.

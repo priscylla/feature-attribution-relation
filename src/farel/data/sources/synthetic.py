@@ -6,7 +6,8 @@ y ~ Bernoulli(sigmoid(f(x)))
 
 The ground-truth coefficients, interaction pairs and per-instance true
 probabilities are stored as provenance, so Bayes-optimal performance and
-ground-truth feature relevance are available for later experiments (E7).
+ground-truth feature relevance are available for automated tests and sanity
+checks (mechanistic experiments were removed from scope, see ADR-006).
 """
 
 from __future__ import annotations
