@@ -558,57 +558,66 @@ def run_data_checks(
                 "excluded", f"load_failed:{type(exc).__name__}"
             ]
             continue
-        rule = rules.for_dataset(r["dataset_key"])
-        keep = ~y_raw.isna().to_numpy()
-        if rule is not None and rule.excluded_instance_ids:
-            keep &= ~np.isin(np.arange(len(X)), sorted(rule.excluded_instance_ids))
-        X, y_raw = X.loc[keep].reset_index(drop=True), y_raw.loc[keep].reset_index(drop=True)
-        X, _ = apply_sentinels(X, rule)
-        feats = type_features(X, source_types, typing_config,
-                              overrides.for_dataset(r["dataset_key"]))
-        summary = summarise_typing(feats)
-        exclusions, review = tier3_reasons(summary, len(X), criteria)
-        k = y_raw.astype(str).nunique()
-        if criteria.require_binary_target and k != 2:
-            exclusions.append(f"not_binary_target:{k}_classes")
-        counts = y_raw.astype(str).value_counts()
-        minority = int(counts.min()) if len(counts) else 0
-        if criteria.min_minority_instances is not None and minority < \
-                criteria.min_minority_instances:
-            exclusions.append(f"too_few_minority_instances:{minority}")
-        missing_eff = float(X.isna().to_numpy().mean()) if X.size else 0.0
-        if criteria.max_missing_rate is not None and missing_eff > criteria.max_missing_rate:
-            exclusions.append(f"missing_rate_above_max:{missing_eff:.3f}")
-        quality = data_quality(X, y_raw)
-        review = review + quality_flags(quality, thresholds)
-        previous = [n for n in str(r.get("review_notes") or "").split(";")
-                    if n and n.startswith("review_provenance:")]
-        review = previous + review
-        for qk, qv in quality.items():
-            inv.loc[idx, f"q_{qk}"] = qv
-        inv.loc[idx, "missing_rate_effective"] = missing_eff
-        doc = rule.positive_class if rule is not None else None
         try:
-            _, _, tinfo = encode_binary_target(
-                y_raw, documented_positive=doc.label if doc else None,
-                documented_source=doc.source if doc else None)
-            inv.loc[idx, "positive_label"] = tinfo["positive_label"]
-            inv.loc[idx, "positive_rule"] = tinfo["rule"]
-        except ValueError:
-            pass
-        inv.loc[idx, "minority_count"] = minority
-        inv.loc[idx, "n_binary_features"] = summary.n_binary
-        inv.loc[idx, "data_hash"] = data_fingerprint(X, y_raw.astype(str))
-        inv.loc[idx, "feature_names"] = json.dumps(list(map(str, X.columns)))
-        inv.loc[idx, "reasons"] = _join(exclusions)
-        inv.loc[idx, "review_notes"] = _join(review)
-        inv.loc[idx, "binary_share"] = summary.binary_share
-        inv.loc[idx, "checks_completed"] = "tier1;tier2;tier3"
-        if exclusions:
-            inv.loc[idx, "excluded_at_tier"] = "tier3"
-        inv.loc[idx, "eligibility"] = (
-            "excluded" if exclusions else ("pending_review" if review else "eligible")
-        )
+            rule = rules.for_dataset(r["dataset_key"])
+            keep = ~y_raw.isna().to_numpy()
+            if rule is not None and rule.excluded_instance_ids:
+                keep &= ~np.isin(np.arange(len(X)), sorted(rule.excluded_instance_ids))
+            X, y_raw = X.loc[keep].reset_index(drop=True), y_raw.loc[keep].reset_index(drop=True)
+            X, _ = apply_sentinels(X, rule)
+            feats = type_features(X, source_types, typing_config,
+                                  overrides.for_dataset(r["dataset_key"]))
+            summary = summarise_typing(feats)
+            exclusions, review = tier3_reasons(summary, len(X), criteria)
+            k = y_raw.astype(str).nunique()
+            if criteria.require_binary_target and k != 2:
+                exclusions.append(f"not_binary_target:{k}_classes")
+            counts = y_raw.astype(str).value_counts()
+            minority = int(counts.min()) if len(counts) else 0
+            if criteria.min_minority_instances is not None and minority < \
+                    criteria.min_minority_instances:
+                exclusions.append(f"too_few_minority_instances:{minority}")
+            missing_eff = float(X.isna().to_numpy().mean()) if X.size else 0.0
+            if criteria.max_missing_rate is not None and missing_eff > criteria.max_missing_rate:
+                exclusions.append(f"missing_rate_above_max:{missing_eff:.3f}")
+            quality = data_quality(X, y_raw)
+            review = review + quality_flags(quality, thresholds)
+            previous = [n for n in str(r.get("review_notes") or "").split(";")
+                        if n and n.startswith("review_provenance:")]
+            review = previous + review
+            for qk, qv in quality.items():
+                inv.loc[idx, f"q_{qk}"] = qv
+            inv.loc[idx, "missing_rate_effective"] = missing_eff
+            doc = rule.positive_class if rule is not None else None
+            try:
+                _, _, tinfo = encode_binary_target(
+                    y_raw, documented_positive=doc.label if doc else None,
+                    documented_source=doc.source if doc else None)
+                inv.loc[idx, "positive_label"] = tinfo["positive_label"]
+                inv.loc[idx, "positive_rule"] = tinfo["rule"]
+            except ValueError:
+                pass
+            inv.loc[idx, "minority_count"] = minority
+            inv.loc[idx, "n_binary_features"] = summary.n_binary
+            inv.loc[idx, "data_hash"] = data_fingerprint(X, y_raw.astype(str))
+            inv.loc[idx, "feature_names"] = json.dumps(list(map(str, X.columns)))
+            inv.loc[idx, "reasons"] = _join(exclusions)
+            inv.loc[idx, "review_notes"] = _join(review)
+            inv.loc[idx, "binary_share"] = summary.binary_share
+            inv.loc[idx, "checks_completed"] = "tier1;tier2;tier3"
+            if exclusions:
+                inv.loc[idx, "excluded_at_tier"] = "tier3"
+            inv.loc[idx, "eligibility"] = (
+                "excluded" if exclusions else ("pending_review" if review else "eligible")
+            )
+
+        except Exception as exc:  # a failing check must not abort the whole screening
+            note = f"review_quality:check_failed:{type(exc).__name__}"
+            log(f"tier3 check failed for {r['dataset_key']}: {exc!r}")
+            inv.loc[idx, "review_notes"] = _join(
+                [*[n for n in str(r.get("review_notes") or "").split(";") if n], note])
+            inv.loc[idx, "eligibility"] = "pending_review"
+            inv.loc[idx, "checks_completed"] = "tier1;tier2;tier3_failed"
 
     # Recompute relations with data fingerprints added.
     pairs, groups = _related(inv, feature_overlap_threshold)

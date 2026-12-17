@@ -329,3 +329,28 @@ def test_shape_and_target_alone_do_not_link_datasets():
             for i in range(1, 6)]
     pairs, groups = find_related(recs)
     assert pairs.empty and groups.empty
+
+
+def test_fingerprint_handles_names_colliding_after_normalisation():
+    X = pd.DataFrame({"saldo_var3_3": [1.0, 2.0], "saldo_var33": [3.0, 4.0], "Other": [0, 1]})
+    fp = data_fingerprint(X, [0, 1])
+    assert fp == data_fingerprint(X[["Other", "saldo_var33", "saldo_var3_3"]], [0, 1])
+    swapped = X.rename(columns={"saldo_var3_3": "saldo_var33", "saldo_var33": "saldo_var3_3"})
+    assert data_fingerprint(swapped, [0, 1]) != fp
+
+
+def test_tier3_records_failed_checks_without_aborting(tmp_path):
+    result = build_inventory(_config(tmp_path), FakeProvider(), tmp_path)
+
+    def load(data_id, target):
+        if data_id == 1:
+            return pd.DataFrame({"f1": [1.0]}), pd.Series(["a", "b"]), {"f1": "numeric"}  # broken
+        X = pd.DataFrame({"f1": np.arange(300.0), "f2": np.arange(300.0) % 7})
+        return X, pd.Series(np.where(np.arange(300) < 160, "a", "b")), {"f1": "numeric",
+                                                                       "f2": "numeric"}
+
+    out = run_data_checks(result, load, EligibilityCriteria(), FeatureTypingConfig(),
+                          FeatureOverrides())["inventory"].set_index("dataset_key")
+    assert out.loc["openml-1", "eligibility"] == "pending_review"
+    assert "review_quality:check_failed" in out.loc["openml-1", "review_notes"]
+    assert out.loc["openml-5", "checks_completed"] == "tier1;tier2;tier3"

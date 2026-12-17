@@ -47,6 +47,19 @@ def _norm_feature(name: str) -> str:
     return _NON_ALNUM.sub("", str(name).lower())
 
 
+def _unique_normalised(columns: list[Any]) -> list[str]:
+    """Normalised names; names that collide after normalisation get a deterministic
+    suffix by the order of their original names (unchanged when there is no collision)."""
+    norm = [_norm_feature(c) for c in columns]
+    out = list(norm)
+    for name in set(norm):
+        idx = [i for i, n in enumerate(norm) if n == name]
+        if len(idx) > 1:
+            for k, i in enumerate(sorted(idx, key=lambda i: str(columns[i]))):
+                out[i] = f"{name}~{k}"
+    return out
+
+
 def data_fingerprint(X: pd.DataFrame, y: Sequence[Any] | np.ndarray) -> str:
     """Order-invariant hash over rows and columns of (X, y).
 
@@ -55,7 +68,7 @@ def data_fingerprint(X: pd.DataFrame, y: Sequence[Any] | np.ndarray) -> str:
     hashes are sorted so row order does not matter.
     """
     df = X.copy()
-    df.columns = [_norm_feature(c) for c in df.columns]
+    df.columns = _unique_normalised(list(df.columns))
     df = df.reindex(sorted(df.columns), axis=1)
     for col in df.columns:
         if pd.api.types.is_numeric_dtype(df[col]) or pd.api.types.is_bool_dtype(df[col]):
