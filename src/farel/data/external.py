@@ -292,8 +292,11 @@ def _catalogue_reasons(r: dict[str, Any], criteria: Any) -> tuple[list[str], lis
         tasks = str(r.get("tasks") or "")
         if "classification" not in tasks.lower():
             ex.append(f"not_classification_task:{tasks or 'unknown'}")
+        if r.get("n_targets") == 0 or r.get("n_targets") is None:
+            # metadata gap (no target declared on the UCI page): not evidence about the data
+            return [], ["review_metadata:no_declared_target"]
         if r.get("n_targets") != 1:
-            ex.append(f"target_count:{r.get('n_targets')}")
+            ex.append(f"multi_target:{r.get('n_targets')}")
         tt = str(r.get("target_type") or "").lower()
         if tt == "continuous":
             ex.append("not_binary_target:continuous")
@@ -352,6 +355,12 @@ def screen_external(
         out["excluded_at_tier"] = "catalogue" if ex else ""
         if ex:
             out.update(eligibility="excluded", reasons=";".join(ex), review_notes=";".join(flags))
+            rows.append(out)
+            continue
+        if any(f.startswith(("review_metadata:", "review_quality:catalogue_unavailable"))
+               for f in flags):
+            # Target or catalogue information missing: cannot be checked on data automatically.
+            out.update(eligibility="pending_review", reasons="", review_notes=";".join(flags))
             rows.append(out)
             continue
         log(f"external tier3: {key} ({r.get('name')})")

@@ -82,6 +82,7 @@ def test_screen_external_catalogue_and_data_tiers_and_overlap():
         _catalogue_row(source="pmlb", source_id="x", documented=False, tasks=None,
                        n_targets=None, target_type=None),
         _catalogue_row(source_id="6", name="Breaks"),
+        _catalogue_row(source_id="7", n_targets=0, target=None, target_type=None),
     ])
 
     def load(r):
@@ -108,3 +109,5 @@ def test_screen_external_catalogue_and_data_tiers_and_overlap():
     assert "insufficient_provenance_documentation" in out.loc["pmlb-x", "reasons"]
     assert out.loc["uci-6", "eligibility"] == "pending_review"
     assert "load_failed:OSError" in out.loc["uci-6", "review_notes"]
+    assert out.loc["uci-7", "eligibility"] == "pending_review"   # metadata gap, not exclusion
+    assert out.loc["uci-7", "review_notes"] == "review_metadata:no_declared_target"
