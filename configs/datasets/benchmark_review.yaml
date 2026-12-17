@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 9
+review_version: 10
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -19,6 +19,14 @@ families:
   members:
   - openml-1496
   - openml-1507
+- family_id: koklu-cvs-morphology
+  description: 'Seed/grain variety datasets from the same group (Koklu et al.) built with the same computer-vision
+    pipeline and morphological features (Pumpkin Seeds, Rice Cammeo/Osmancik, Raisin): related, analysed
+    as a cluster.'
+  members:
+  - openml-46951
+  - uci-545
+  - uci-850
 decisions:
 - dataset_key: openml-44126
   decision: exclude
@@ -812,6 +820,207 @@ decisions:
   evidence: Features ending in 'RT' (e.g. SubdomainLevelRT, UrlLengthRT, PctExtResourceUrlsRT) encode
     rule outcomes legitimate / suspicious / phishing as -1 / 0 / 1 (Tan 2018, phishing dataset documentation);
     flagged as integer-coded by tier-3 typing.
+- dataset_key: uci-15
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: UCI copy of breast-w (openml-15) with severe duplication.
+  evidence: Content fingerprint identical to openml-15; 33.8% duplicate rows.
+- dataset_key: uci-161
+  decision: exclude
+  criteria:
+  - C10
+  reason: Severe duplicate and conflicting records.
+  evidence: 28.3% duplicate rows, 15.9% conflicting-label rows.
+- dataset_key: uci-172
+  decision: exclude
+  criteria:
+  - C10
+  reason: Daily time series (same source as the excluded ozone-level-8hr) with heavy duplication.
+  evidence: 'UCI ozone level detection: daily observations 1998-2004 (both 1-hour and 8-hour peak sets);
+    48.2% duplicate rows.'
+- dataset_key: uci-225
+  decision: exclude
+  criteria:
+  - C2
+  reason: Categorical predictor (gender).
+  evidence: UCI ILPD attribute list includes Gender (Male/Female).
+- dataset_key: uci-247
+  decision: exclude
+  criteria:
+  - C10
+  reason: 'Daily stock-index returns: time series.'
+  evidence: 'Description: returns of the Istanbul Stock Exchange and seven indices ''from Jun 5, 2009
+    to Feb 22, 2011''.'
+- dataset_key: uci-264
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: 'UCI copy of eeg-eye-state (openml-1471): one continuous chronological EEG recording.'
+  evidence: Content fingerprint identical to openml-1471 (excluded, C10).
+- dataset_key: uci-320
+  decision: exclude
+  criteria:
+  - C2
+  reason: Categorical predictors.
+  evidence: 'Description: attributes include demographic, social and school-related features (school,
+    sex, address, parents'' jobs, ...).'
+- dataset_key: uci-327
+  decision: exclude
+  criteria:
+  - C2
+  reason: Rule-outcome features coded -1/0/1 (categorical, as decided for Phishing_Legitimate_full).
+  evidence: 'UCI Phishing Websites: features are rule outcomes legitimate / suspicious / phishing.'
+- dataset_key: uci-350
+  decision: exclude
+  criteria:
+  - C2
+  - C9
+  reason: 'UCI copy of default-of-credit-card-clients (openml-42477): integer-coded categorical predictors.'
+  evidence: 'Content fingerprint identical to openml-42477 (excluded, C2: gender, education, marital status
+    codes).'
+- dataset_key: uci-352
+  decision: exclude
+  criteria:
+  - C2
+  - C10
+  reason: Transaction records with text, codes and dates; not a cross-sectional classification table.
+  evidence: 'Description: ''a transactional data set which contains all the transactions occurring between
+    01/12/2010 and 09/12/2011''.'
+- dataset_key: uci-365
+  decision: exclude
+  criteria:
+  - C9
+  reason: 'Related version of the included Polish bankruptcy data (openml-46950, fifth forecasting year):
+    all five forecasting-horizon files combined.'
+  evidence: Same source (Zieba et al. 2016); 43,405 rows = the five yearly files; one version per related
+    group.
+- dataset_key: uci-367
+  decision: exclude
+  criteria:
+  - C2
+  reason: Categorical predictors (team assignment of each hero coded -1/0/1; game mode and type codes).
+  evidence: 'UCI Dota2 Games Results: hero columns indicate which team picked the hero; 113 integer-coded
+    features flagged.'
+- dataset_key: uci-383
+  decision: exclude
+  criteria:
+  - C1
+  reason: 'No single native binary target (four diagnostic targets: Hinselmann, Schiller, Citology, Biopsy).'
+  evidence: UCI Cervical Cancer (Risk Factors) documentation lists four target variables.
+- dataset_key: uci-461
+  decision: exclude
+  criteria:
+  - C2
+  reason: Text data (drug reviews).
+  evidence: 'Description: ''patient reviews on specific drugs''.'
+- dataset_key: uci-462
+  decision: exclude
+  criteria:
+  - C2
+  - C9
+  reason: Text data; dataset page inaccessible (HTTP 403), provenance unverifiable.
+  evidence: 'UCI Drug Reviews (Drugs.com): review texts; catalogue page returned HTTP 403.'
+- dataset_key: uci-484
+  decision: exclude
+  criteria:
+  - C1
+  reason: No class label (average user ratings per category).
+  evidence: 'Description: traveller ratings mapped to 0-4 and averaged per category; intended for clustering.'
+- dataset_key: uci-485
+  decision: exclude
+  criteria:
+  - C1
+  reason: No class label (average user ratings per category).
+  evidence: 'Description: Google user ratings 1-5 averaged per category.'
+- dataset_key: uci-536
+  decision: exclude
+  criteria:
+  - C10
+  reason: Pedestrian tracks recorded over time (multi-agent motion).
+  evidence: 'Description: ''pedestrian tracks recorded from a vehicle driving in a town''.'
+- dataset_key: uci-544
+  decision: exclude
+  criteria:
+  - C1
+  - C2
+  reason: Seven-level obesity target and categorical attributes.
+  evidence: 'UCI Estimation of Obesity Levels: NObeyesdad has 7 levels; attributes include gender and
+    categorical eating-habit answers.'
+- dataset_key: uci-563
+  decision: exclude
+  criteria:
+  - C10
+  reason: Conflicting records above the 1% threshold.
+  evidence: 2.0% conflicting-label rows; 9.5% duplicate rows.
+- dataset_key: uci-572
+  decision: exclude
+  criteria:
+  - C9
+  reason: Version of the included Taiwanese bankruptcy data (openml-46962).
+  evidence: Same 6,819 companies; the UCI file has one additional constant column ('Net Income Flag')
+    removed in the TabArena version.
+- dataset_key: uci-722
+  decision: exclude
+  criteria:
+  - C10
+  reason: Severe duplicate and conflicting records.
+  evidence: 74.5% duplicate rows, 19.2% conflicting-label rows.
+- dataset_key: uci-799
+  decision: exclude
+  criteria:
+  - C10
+  reason: Sensor time series from one home.
+  evidence: 'Description: monitoring of an elder person living alone ''from 2019-11-06 to 2020-02-13''.'
+- dataset_key: uci-887
+  decision: exclude
+  criteria:
+  - C1
+  - C2
+  reason: Binary age group derived from a continuous age; categorical survey codes.
+  evidence: 'NHANES subset ''predicting respondents'' age'': target Adult/Senior; PAQ605 and DIQ010 are
+    survey response codes.'
+- dataset_key: uci-891
+  decision: exclude
+  criteria:
+  - C2
+  - C10
+  reason: BRFSS survey codes and bucketed categories; conflicting records above 1%.
+  evidence: Same source as excluded openml-46841 (bucketed age, income, education, general health); 2.1%
+    conflicting-label rows.
+- dataset_key: uci-1371
+  decision: exclude
+  criteria:
+  - C9
+  reason: Provenance cannot be verified (dataset page inaccessible, HTTP 403).
+  evidence: UCI catalogue entry 'probe dataset q'; page returned HTTP 403.
+- dataset_key: pmlb-breast_cancer_wisconsin_original
+  decision: exclude
+  criteria:
+  - C9
+  - C10
+  reason: PMLB copy of breast-w with severe duplication.
+  evidence: Same 699 rows and 9 cytology features as openml-15 / uci-15; 33.8% duplicate rows.
+- dataset_key: uci-545
+  decision: include
+  resolves:
+  - review_quality:row_order_dependence
+  - review_quality:possible_sentinel_codes
+  reason: Independent rice grains in a class-sorted file; the two 9999 values are genuine areas.
+  evidence: The file is sorted by class (runs-test z strongly negative); rows are independent records
+    and the stratified random split removes the ordering. The value 9999 occurs twice in a pixel-area
+    feature whose range covers it.
+- dataset_key: uci-850
+  decision: include
+  resolves:
+  - review_quality:row_order_dependence
+  - review_feature:Area
+  reason: Independent raisins in a class-sorted file; Area is a measured pixel count, not an identifier.
+  evidence: The file is sorted by class (runs-test z strongly negative); rows are independent records
+    and the stratified random split removes the ordering. Area (pixels within the raisin boundary) is
+    unique per row because it is a continuous-scale count.
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude

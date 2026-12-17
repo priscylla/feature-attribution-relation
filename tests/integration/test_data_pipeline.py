@@ -329,3 +329,47 @@ def test_pipeline_keeps_duplicate_rows_in_one_partition_and_removes_rule_rows(
     assert summary["grouped"] and summary["n_rows_in_shared_groups"] == 198
     meta = read_json(store.path(STAGE_DATASETS, row.dataset_id) / "metadata.json")
     assert meta["excluded_instances"] == [5, 6]
+
+
+def test_uci_source_offline_through_pipeline_and_manifest(tmp_path: Path):
+    import json as _json
+
+    import pandas as pd
+
+    from farel.data.manifest import BenchmarkManifest, ManifestEntry
+    from farel.data.specs import EligibilityCriteria, UCIDatasetSpec
+
+    rng = np.random.default_rng(5)
+    n = 600
+    base = tmp_path / "cache" / "external" / "uci" / "7"
+    base.mkdir(parents=True)
+    variables = [{"datasetID": 7, "name": f"f{i}", "role": "Feature", "type": "Continuous",
+                  "missingValues": False} for i in range(6)]
+    variables += [{"datasetID": 7, "name": "rid", "role": "ID", "type": "Integer",
+                   "missingValues": False},
+                  {"datasetID": 7, "name": "Class", "role": "Target", "type": "Binary",
+                   "missingValues": False}]
+    blob = _json.dumps({"variables": variables}, separators=(",", ":")).replace('"', '\\"')
+    (base / "page.html").write_text(f"<html><script>x = \"{blob}\";</script></html>")
+    frame = pd.DataFrame({f"f{i}": rng.normal(size=n) for i in range(6)})
+    frame["rid"] = np.arange(n)
+    frame["Class"] = np.where(rng.random(n) < 0.3, "yes", "no")
+    frame.to_csv(base / "data.csv", index=False)
+
+    store = ArtifactStore(tmp_path / "a")
+    spec = UCIDatasetSpec(uci_id=7, target="Class")
+    row = build_data(DataBuildConfig(datasets=(spec,)), store, tmp_path / "cache").iloc[0]
+    ds = load_dataset(store, row.dataset_id)
+    assert row.dataset_key == "uci-7" and ds.n_features == 6  # ID column removed
+    assert ds.provenance["source"] == "uci" and len(ds.provenance["data_sha256"]) == 64
+
+    entry = ManifestEntry(dataset_key="uci-7", source="uci", data_id=7, name="t", version=None,
+                          md5_checksum=None, upload_date=None, target="Class",
+                          positive_label="yes", positive_rule="minority", n_instances=n,
+                          n_features=6, minority_count=180, minority_fraction=0.3,
+                          missing_rate_effective=0.0, expected_test_size=120,
+                          expected_test_minority=36, sources=("uci",))
+    m = BenchmarkManifest(manifest_id="t", status="draft", created_at_utc="x", description="d",
+                          criteria=EligibilityCriteria(), split=SplitConfig(),
+                          eval_subset=EvalSubsetConfig(), entries=(entry,))
+    assert m.dataset_specs() == (spec,)

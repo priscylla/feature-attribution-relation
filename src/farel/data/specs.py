@@ -52,7 +52,17 @@ class SyntheticDatasetSpec(FrozenConfig):
         return self
 
 
-DatasetSpec = Annotated[OpenMLDatasetSpec | SyntheticDatasetSpec, Field(discriminator="source")]
+class UCIDatasetSpec(FrozenConfig):
+    """A dataset from the UCI Machine Learning Repository (data.csv + documented variables)."""
+
+    source: Literal["uci"] = "uci"
+    uci_id: int = Field(gt=0)
+    target: str
+    positive_class: str | None = None
+
+
+DatasetSpec = Annotated[OpenMLDatasetSpec | SyntheticDatasetSpec | UCIDatasetSpec,
+                        Field(discriminator="source")]
 
 # --------------------------------------------------------------------------- typing
 

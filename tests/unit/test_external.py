@@ -143,3 +143,8 @@ def test_parse_uci_page_uses_embedded_full_variable_list():
     assert f["variables_source"] == "embedded_json"
     assert len(f["variables"]) == 13 and f["variables"][-1]["role"] == "Target"
     assert parse_uci_page(page, uci_id=8)["variables_source"] == "html_table"
+
+
+def test_fingerprint_ignores_constant_columns():
+    X = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [4.0, 5.0, 7.0]})
+    assert content_fingerprint(X.assign(flag=1.0), [0, 1, 0]) == content_fingerprint(X, [0, 1, 0])

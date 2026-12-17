@@ -22,3 +22,6 @@ origins:
   - {dataset_key: openml-46962, origin: empirical, evidence: 'Taiwanese bankruptcy prediction: financial ratios of real companies (Liang et al. 2016, UCI).'}
   - {dataset_key: openml-1510, origin: empirical, evidence: 'UCI Breast Cancer Wisconsin (Diagnostic): features computed from images of real fine-needle aspirates.'}
   - {dataset_key: openml-46868, origin: empirical, evidence: 'Phishing dataset (Tan 2018): features extracted from real phishing and legitimate web pages (pending eligibility decision).'}
+  - {dataset_key: uci-329, origin: empirical, evidence: "Features extracted from the Messidor retinal image set (Antal and Hajdu 2014)."}
+  - {dataset_key: uci-545, origin: empirical, evidence: "Morphological features from images of 3,810 real rice grains (Cinar and Koklu 2019)."}
+  - {dataset_key: uci-850, origin: empirical, evidence: "Morphological features from images of 900 real raisins (Cinar, Koklu and Tasdemir 2020)."}

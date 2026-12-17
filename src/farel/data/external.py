@@ -40,6 +40,8 @@ import pandas as pd
 import yaml
 
 PMLB_RAW = "https://raw.githubusercontent.com/EpistasisLab/pmlb/{commit}/{path}"
+# PMLB stores data files with Git LFS: the raw URL returns a pointer file.
+PMLB_MEDIA = "https://media.githubusercontent.com/media/EpistasisLab/pmlb/{commit}/{path}"
 UCI_LIST = "https://archive.ics.uci.edu/api/datasets/list?filter=python"
 UCI_PAGE = "https://archive.ics.uci.edu/dataset/{uci_id}"
 UCI_DATA = "https://archive.ics.uci.edu/static/public/{uci_id}/data.csv"
@@ -102,7 +104,7 @@ def pmlb_catalogue(commit: str, cache_dir: Path) -> pd.DataFrame:
                                          if isinstance(f, dict)}),
             "id_columns": json.dumps([]),
             "target": "target",
-            "data_url": PMLB_RAW.format(commit=commit, path=f"datasets/{name}/{name}.tsv.gz"),
+            "data_url": PMLB_MEDIA.format(commit=commit, path=f"datasets/{name}/{name}.tsv.gz"),
             "provenance_url": f"https://github.com/EpistasisLab/pmlb/tree/{commit}/datasets/{name}",
         })
     return pd.DataFrame(out)
@@ -218,7 +220,13 @@ def load_external(row: dict[str, Any], cache_dir: Path) -> tuple[pd.DataFrame, p
     """(X, y_raw, source_types) for an external candidate (identifier columns removed)."""
     src, sid = row["source"], str(row["source_id"])
     if src == "pmlb":
-        raw = _fetch(row["data_url"], cache_dir / "pmlb" / "data" / f"{sid}.tsv.gz")
+        url = str(row["data_url"]).replace("https://raw.githubusercontent.com/EpistasisLab/",
+                                           "https://media.githubusercontent.com/media/"
+                                           "EpistasisLab/")
+        path = cache_dir / "pmlb" / "data" / f"{sid}.tsv.gz"
+        if path.exists() and path.read_bytes()[:2] != b"\x1f\x8b":
+            path.unlink()  # cached Git LFS pointer from an earlier download
+        raw = _fetch(url, path)
         df = pd.read_csv(io.BytesIO(gzip.decompress(raw)), sep="\t")
     elif src == "uci":
         raw = _fetch(row["data_url"], cache_dir / "uci" / sid / "data.csv")
@@ -261,8 +269,10 @@ def content_fingerprint(X: pd.DataFrame, y: Any, digits: int = 6, decimals: int 
     their frequency rank (ties by sorted label), so 'g'/'h' and 0/1 codings of
     the same data match.
     """
+    # Constant columns carry no information and are often dropped by curators: ignore them.
+    varying = [c for c in X.columns if X[c].nunique(dropna=False) > 1]
     cols = [_round_significant(pd.to_numeric(X[c], errors="coerce").to_numpy(dtype=np.float64),
-                               digits, decimals) for c in X.columns]
+                               digits, decimals) for c in varying]
     labels = pd.Series(np.asarray(y)).astype(str)
     counts = labels.value_counts()
     order = sorted(counts.index, key=lambda lab: (-counts[lab], lab))
@@ -389,7 +399,7 @@ def screen_external(
         key = f"{r['source']}-{r['source_id']}"
         out = {"external_key": key, **{k: r.get(k) for k in (
             "source", "source_id", "name", "n_instances", "n_features", "provenance_url",
-            "data_url")}}
+            "data_url", "target")}}
         ex, flags = _catalogue_reasons(r, criteria)
         name_hits = openml_names.get(normalise_name(r.get("name", "")), [])
         out["openml_name_matches"] = ";".join(sorted(name_hits))
@@ -429,6 +439,13 @@ def screen_external(
             t3_ex.append(f"missing_rate_above_max:{missing:.3f}")
         q = data_quality(X, y_raw)
         review = flags + t3_review + quality_flags(q, thresholds)
+        try:
+            from farel.data.target import encode_binary_target
+
+            _, _, tinfo = encode_binary_target(y_raw)
+            out["positive_label"], out["positive_rule"] = tinfo["positive_label"], tinfo["rule"]
+        except ValueError:
+            pass
         fps = content_fingerprints(X, y_raw) if summary.n_features else ("", "")
         fp = fps[0]
         copies = sorted({k for f in fps for k in by_fp.get(f, [])})

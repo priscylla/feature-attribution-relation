@@ -42,6 +42,7 @@ from farel.data.specs import (
     PreprocessConfig,
     SplitConfig,
     SyntheticDatasetSpec,
+    UCIDatasetSpec,
 )
 from farel.data.split import make_split
 from farel.data.target import encode_binary_target, label_mapping_hash
@@ -85,6 +86,8 @@ def dataset_key(spec: DatasetSpec) -> str:
         return f"openml-{spec.data_id}"
     if isinstance(spec, SyntheticDatasetSpec):
         return f"synthetic-{content_hash(spec)}"
+    if isinstance(spec, UCIDatasetSpec):
+        return f"uci-{spec.uci_id}"
     raise TypeError(f"Unknown dataset spec {type(spec).__name__}")
 
 
