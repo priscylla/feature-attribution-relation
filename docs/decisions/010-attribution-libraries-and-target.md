@@ -40,3 +40,25 @@ These constraints follow from the chosen libraries and will be part of the M3 de
 - **Differentiable end to end** from the preprocessed input features to the logit. Preprocessing stays outside the model, so attributions refer to the standardised features (ADR-002).
 - **A batch-callable logit function** (NumPy in, NumPy out) for LIME and KernelSHAP, wrapping the same model in `eval()` mode on the same device.
 - **Linear baseline model, if approved in M3:** a single linear layer gives closed-form checks (e.g. Input × Gradient = w ⊙ x; Integrated Gradients with a zero baseline = w ⊙ x) usable for numerical validation.
+
+## Amendment (2026-12-17): revised method set (project lead)
+
+**Occlusion is replaced by Feature Ablation, and Guided Backpropagation by DeepSHAP.** All ten methods are intended for the **primary** analysis, giving 45 unique pairwise comparisons.
+
+| Method | Library (class) |
+|---|---|
+| Saliency | Captum (`Saliency`) |
+| Input × Gradient | Captum (`InputXGradient`) |
+| Integrated Gradients | Captum (`IntegratedGradients`) |
+| SmoothGrad | Captum (`NoiseTunnel` over `Saliency`) |
+| GradientSHAP | Captum (`GradientShap`) |
+| DeepLIFT | Captum (`DeepLift`) |
+| Feature Ablation | Captum (`FeatureAblation`) |
+| DeepSHAP | SHAP (`shap.DeepExplainer`), subject to compatibility and numerical validation |
+| KernelSHAP | SHAP (`shap.KernelExplainer`) |
+| LIME | LIME (`lime_tabular.LimeTabularExplainer`) |
+
+- **Library changes:** if `shap.DeepExplainer` (or any other library) shows implementation problems, alternatives are presented for approval before a library or method is changed.
+- **Shared background:** GradientSHAP, DeepSHAP and KernelSHAP use a consistent training-derived background sample wherever the method definitions permit; unavoidable differences are documented.
+- **Remaining configuration:** the method-level configuration (targets, baselines, background, perturbations, budgets, numerical validation, seeds, versions, storage) is proposed in [docs/proposals/m5-attribution.md](../proposals/m5-attribution.md) and needs approval before implementation.
+- **M3 model-design constraints:** they remain valid. Guided Backpropagation no longer requires ReLU-specific hooks, but DeepLIFT and DeepSHAP still require distinct, non-in-place ReLU modules.
