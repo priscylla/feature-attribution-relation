@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+build/
+dist/
+
+# Data and experiment outputs (never committed; reproducible from configs)
+data/cache/
+artifacts/
+reports/generated/
+
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
