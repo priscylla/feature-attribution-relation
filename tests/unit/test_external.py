@@ -95,6 +95,8 @@ def test_screen_external_catalogue_and_data_tiers_and_overlap():
                        n_targets=None, target_type=None),
         _catalogue_row(source_id="6", name="Breaks"),
         _catalogue_row(source_id="7", n_targets=0, target=None, target_type=None),
+        _catalogue_row(source_id="8", n_targets=0, target=None, target_type=None,
+                       n_instances=200),
     ])
 
     def load(r):
@@ -123,6 +125,9 @@ def test_screen_external_catalogue_and_data_tiers_and_overlap():
     assert "load_failed:OSError" in out.loc["uci-6", "review_notes"]
     assert out.loc["uci-7", "eligibility"] == "pending_review"   # metadata gap, not exclusion
     assert out.loc["uci-7", "review_notes"] == "review_metadata:no_declared_target"
+    # target-independent criteria still exclude without a declared target
+    assert out.loc["uci-8", "eligibility"] == "excluded"
+    assert out.loc["uci-8", "reasons"].startswith("too_few_instances")
 
 
 def test_parse_uci_page_uses_embedded_full_variable_list():

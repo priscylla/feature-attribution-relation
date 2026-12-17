@@ -324,9 +324,17 @@ def _catalogue_reasons(r: dict[str, Any], criteria: Any) -> tuple[list[str], lis
         tasks = str(r.get("tasks") or "")
         if "classification" not in tasks.lower():
             ex.append(f"not_classification_task:{tasks or 'unknown'}")
-        if r.get("n_targets") == 0 or r.get("n_targets") is None:
-            # metadata gap (no target declared on the UCI page): not evidence about the data
-            return [], ["review_metadata:no_declared_target"]
+        no_target = r.get("n_targets") in (0, None) or r.get("n_targets") != r.get("n_targets")
+        if no_target:
+            # Metadata gap (no target declared on the UCI page): not evidence about the data.
+            # Target-independent criteria still apply; only if they pass is a review needed.
+            ftype = str(r.get("feature_type") or "").lower()
+            ex += size_reasons(r.get("n_instances"), r.get("n_features"), criteria)
+            if criteria.numeric_only and "categorical" in ftype:
+                ex.append("categorical_predictors:declared_feature_type")
+            if not r.get("documented"):
+                ex.append(EXCLUDE_UNDOCUMENTED)
+            return (ex, []) if ex else ([], ["review_metadata:no_declared_target"])
         if r.get("n_targets") != 1:
             ex.append(f"multi_target:{r.get('n_targets')}")
         tt = str(r.get("target_type") or "").lower()
