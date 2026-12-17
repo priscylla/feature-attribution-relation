@@ -2,9 +2,13 @@
 
 Two kinds of checks:
 
-* **Description checks** (metadata, tier 2). An explicit upstream binarisation
-  note (OpenML's "Binarized version of the original data set") is an
-  exclusion (criterion C1). Other patterns only raise *review flags*:
+* **Description checks** (metadata, tier 2). Documented upstream derivations
+  are exclusions: OpenML's "Binarized version of the original data set" note
+  (C1); documented subsamples of another dataset (C9); OpenML BNG datasets,
+  artificial data generated from a Bayesian network fitted to a named
+  original (C9, identified by OpenML's ``BNG(...)`` naming); and descriptions
+  too short to establish provenance (C9, documented unresolved ambiguity).
+  Other patterns only raise *review flags*:
   benchmark transformations (Grinsztajn), temporal wording, grouped or
   repeated observations, concealed provenance, predefined splits, ordered rows.
 * **Data checks** (tier 3): exact duplicate rows and duplicates with
@@ -31,9 +35,18 @@ from pydantic import Field
 from farel.config.base import FrozenConfig
 
 EXCLUDE_BINARIZED = "upstream_binarized_target"
+EXCLUDE_SUBSAMPLE = "upstream_subsample"
+EXCLUDE_GENERATED = "upstream_generated_data"
+EXCLUDE_UNDOCUMENTED = "insufficient_provenance_documentation"
+MIN_DESCRIPTION_CHARS = 100
 SENTINEL_CODES = (-99999.0, -9999.0, -999.0, 999.0, 9999.0, 99999.0)
 
 _BINARIZED = re.compile(r"binari[sz]ed version of the original data ?set", re.I)
+_SUBSAMPLE = re.compile(r"subsampling of the dataset|fixed random subset of [\d,]+ (out )?of", re.I)
+_GENERATED_NAME = re.compile(r"^BNG\(")
+_GENERATED_TEXT = re.compile(r"bayesian network generated|generated (by|from|using) a bayesian "
+                             r"network", re.I)
+_MARKUP = re.compile(r"[*_#`>\[\]()|-]+|https?://\S+")
 _DESCRIPTION_FLAGS: dict[str, re.Pattern[str]] = {
     "benchmark_transformed": re.compile(
         r"tabular data benchmark.{0,80}transformed in the same way", re.I | re.S),
@@ -55,10 +68,21 @@ _DESCRIPTION_FLAGS: dict[str, re.Pattern[str]] = {
 }
 
 
-def description_checks(description: str | None) -> tuple[list[str], list[str]]:
-    """Return (exclusion reasons, review flags) from a dataset description."""
+def description_checks(
+    description: str | None, name: str | None = None
+) -> tuple[list[str], list[str]]:
+    """Return (exclusion reasons, review flags) from a dataset description and name."""
     text = description or ""
-    exclusions = [EXCLUDE_BINARIZED] if _BINARIZED.search(text) else []
+    exclusions = []
+    if _BINARIZED.search(text):
+        exclusions.append(EXCLUDE_BINARIZED)
+    if _SUBSAMPLE.search(text):
+        exclusions.append(EXCLUDE_SUBSAMPLE)
+    if (name and _GENERATED_NAME.search(name)) or _GENERATED_TEXT.search(text):
+        exclusions.append(EXCLUDE_GENERATED)
+    substantive = " ".join(_MARKUP.sub(" ", text).split())
+    if len(substantive) < MIN_DESCRIPTION_CHARS and not exclusions:
+        exclusions.append(EXCLUDE_UNDOCUMENTED)
     flags = [f"review_provenance:{name}" for name, pat in _DESCRIPTION_FLAGS.items()
              if pat.search(text)]
     return exclusions, flags

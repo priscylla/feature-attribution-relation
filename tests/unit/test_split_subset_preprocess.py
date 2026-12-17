@@ -12,6 +12,10 @@ from farel.data.split import SplitError, make_split
 from farel.data.types import FeatureInfo
 
 
+def _make_split_unique(ids, y, config, key):
+    """Split with every instance in its own feature-vector group (no duplicates)."""
+    return make_split(ids, y, config, key, groups=np.asarray(ids))
+
 def _labels(n: int, pos_rate: float, seed: int = 0) -> np.ndarray:
     rng = np.random.default_rng(seed)
     y = np.zeros(n, dtype=np.int8)
@@ -25,7 +29,7 @@ def _labels(n: int, pos_rate: float, seed: int = 0) -> np.ndarray:
 def test_split_partitions_disjoint_cover_and_stratified():
     ids = np.arange(1000) * 3  # non-contiguous ids
     y = _labels(1000, 0.2)
-    split = make_split(ids, y, SplitConfig(), "ds-a")
+    split = _make_split_unique(ids, y, SplitConfig(), "ds-a")
     assert sorted(split.instance_id) == sorted(ids)
     sizes = split.partition.value_counts()
     assert sizes["train"] == 600 and sizes["val"] == 200 and sizes["test"] == 200
@@ -36,30 +40,30 @@ def test_split_partitions_disjoint_cover_and_stratified():
 def test_split_deterministic_and_order_invariant():
     ids = np.arange(500)
     y = _labels(500, 0.3)
-    a = make_split(ids, y, SplitConfig(seed=1), "ds-a")
+    a = _make_split_unique(ids, y, SplitConfig(seed=1), "ds-a")
     perm = np.random.default_rng(9).permutation(500)
-    b = make_split(ids[perm], y[perm], SplitConfig(seed=1), "ds-a")
+    b = _make_split_unique(ids[perm], y[perm], SplitConfig(seed=1), "ds-a")
     pd.testing.assert_frame_equal(a, b)
 
 
 def test_split_depends_on_seed_and_dataset():
     ids, y = np.arange(500), _labels(500, 0.3)
-    base = make_split(ids, y, SplitConfig(seed=0), "ds-a").partition.tolist()
-    assert make_split(ids, y, SplitConfig(seed=1), "ds-a").partition.tolist() != base
-    assert make_split(ids, y, SplitConfig(seed=0), "ds-b").partition.tolist() != base
+    base = _make_split_unique(ids, y, SplitConfig(seed=0), "ds-a").partition.tolist()
+    assert _make_split_unique(ids, y, SplitConfig(seed=1), "ds-a").partition.tolist() != base
+    assert _make_split_unique(ids, y, SplitConfig(seed=0), "ds-b").partition.tolist() != base
 
 
 def test_split_rejects_tiny_class():
     y = np.array([0] * 50 + [1, 1])
     with pytest.raises(SplitError):
-        make_split(np.arange(52), y, SplitConfig(), "ds")
+        _make_split_unique(np.arange(52), y, SplitConfig(), "ds")
 
 
 # --------------------------------------------------------------------------- eval subset
 
 
 def _split(n: int, pos_rate: float) -> pd.DataFrame:
-    return make_split(np.arange(n), _labels(n, pos_rate), SplitConfig(), "ds")
+    return _make_split_unique(np.arange(n), _labels(n, pos_rate), SplitConfig(), "ds")
 
 
 def test_eval_subset_proportional_and_within_test():
@@ -208,8 +212,8 @@ def test_effective_feature_count_after_drops():
 
 def test_split_training_cap_keeps_val_test_fixed():
     ids, y = np.arange(5000), _labels(5000, 0.3)
-    full = make_split(ids, y, SplitConfig(seed=4), "ds")
-    capped = make_split(ids, y, SplitConfig(seed=4, max_train_instances=1000), "ds")
+    full = _make_split_unique(ids, y, SplitConfig(seed=4), "ds")
+    capped = _make_split_unique(ids, y, SplitConfig(seed=4, max_train_instances=1000), "ds")
     for part in ("val", "test"):
         assert set(full.loc[full.partition == part, "instance_id"]) == set(
             capped.loc[capped.partition == part, "instance_id"])
@@ -219,5 +223,60 @@ def test_split_training_cap_keeps_val_test_fixed():
     assert set(unused) | set(train.instance_id) == set(
         full.loc[full.partition == "train", "instance_id"])
     # cap larger than the training partition: no change
-    same = make_split(ids, y, SplitConfig(seed=4, max_train_instances=10_000), "ds")
+    same = _make_split_unique(ids, y, SplitConfig(seed=4, max_train_instances=10_000), "ds")
     assert same.partition.tolist() == full.partition.tolist()
+
+
+# --------------------------------------------------------------------------- grouped split
+
+
+def _with_duplicates(n: int, seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """ids, labels and groups where ~30% of rows share feature vectors, some with
+    conflicting labels."""
+    rng = np.random.default_rng(seed)
+    groups = rng.integers(0, int(n * 0.75), size=n)
+    y = (rng.random(n) < 0.3).astype(np.int8)
+    return np.arange(n) * 2 + 1, y, groups
+
+
+def test_grouped_split_never_divides_identical_feature_vectors():
+    ids, y, groups = _with_duplicates(3000)
+    split = make_split(ids, y, SplitConfig(seed=3), "ds", groups=groups)
+    per_group = split.groupby("group")["partition"].nunique()
+    assert (per_group == 1).all()
+    # conflicting-label groups exist and are kept together as well
+    conflicting = split.groupby("group")["y"].nunique()
+    assert (conflicting > 1).sum() > 10
+    assert (per_group[conflicting[conflicting > 1].index] == 1).all()
+
+
+def test_grouped_split_is_approximately_stratified_and_sized():
+    ids, y, groups = _with_duplicates(5000, seed=1)
+    split = make_split(ids, y, SplitConfig(seed=0), "ds", groups=groups)
+    sizes = split.partition.value_counts(normalize=True)
+    assert sizes["train"] == pytest.approx(0.6, abs=0.03)
+    assert sizes["val"] == pytest.approx(0.2, abs=0.03)
+    assert sizes["test"] == pytest.approx(0.2, abs=0.03)
+    for part in ("train", "val", "test"):
+        assert split.loc[split.partition == part, "y"].mean() == pytest.approx(y.mean(), abs=0.03)
+
+
+def test_grouped_split_reproducible_and_order_invariant():
+    ids, y, groups = _with_duplicates(2000, seed=2)
+    a = make_split(ids, y, SplitConfig(seed=5), "ds", groups=groups)
+    perm = np.random.default_rng(1).permutation(len(ids))
+    b = make_split(ids[perm], y[perm], SplitConfig(seed=5), "ds", groups=groups[perm])
+    pd.testing.assert_frame_equal(a, b)
+    c = make_split(ids, y, SplitConfig(seed=6), "ds", groups=groups)
+    assert not a.partition.equals(c.partition)
+
+
+def test_grouped_split_requires_groups_and_compatible_fractions():
+    ids, y, groups = _with_duplicates(500)
+    with pytest.raises(SplitError, match="requires"):
+        make_split(ids, y, SplitConfig(), "ds")
+    with pytest.raises(SplitError, match="multiples"):
+        make_split(ids, y, SplitConfig(train_frac=0.65, val_frac=0.15, test_frac=0.2), "ds",
+                   groups=groups)
+    ungrouped = make_split(ids, y, SplitConfig(group_identical_features=False), "ds")
+    assert "group" not in ungrouped.columns

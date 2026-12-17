@@ -6,7 +6,7 @@
 # - unresolved_conventions: suspected, undocumented conventions -> exclude.
 # Increment rules_version on every change. A dataset's own entry is part of its
 # artifact identity.
-rules_version: 4
+rules_version: 5
 rules:
   - dataset_key: openml-1120   # MagicTelescope
     positive_class:
@@ -52,3 +52,14 @@ rules:
         class label (1 for signal, 0 for background)". Signal designated as the
         positive class, consistent with the project lead's decision for
         MagicTelescope (gamma signal positive).
+    exclude_instances:
+      - instance_ids: [98049]
+        reason: >-
+          Truncated record: the last 9 of 28 feature values are missing in the
+          OpenML file. Removed (preferred by the project lead over imputation).
+        evidence: >-
+          The 19 present values and the label match exactly one row of the UCI
+          source file (HIGGS.csv.gz, line 98,051), so the record is a truncated
+          copy of a complete source event. Verified recovery of the 9 values from
+          that line is possible, but removal keeps the dataset a strict subset
+          of its OpenML source file.

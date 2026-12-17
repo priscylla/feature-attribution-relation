@@ -28,6 +28,10 @@ from farel.storage import ArtifactStore, read_json, read_parquet
 from farel.storage.store import MARKER
 
 DIGESTS = Path(__file__).resolve().parents[1] / "data" / "stage_digests.json"
+# Upstream stages of each stage: an output change explained by an upstream version
+# bump is legitimate (IDs change through the upstream IDs) and needs no own bump.
+UPSTREAM = {"datasets": set(), "splits": {"datasets"}, "prepared": {"datasets", "splits"},
+            "eval_sets": {"datasets", "splits"}}
 
 CONFIG = DataBuildConfig(
     datasets=(
@@ -92,17 +96,24 @@ def test_stage_outputs_match_versions(tmp_path, fake_openml):
         return
 
     recorded = json.loads(DIGESTS.read_text())
+    bumped = {s for s, now in current.items()
+              if s in recorded and recorded[s]["version"] != now["version"]}
     problems = []
     for stage, now in current.items():
         before = recorded.get(stage)
         if before is None:
             problems.append(f"{stage}: no recorded digest")
-        elif before["version"] != now["version"]:
+        elif stage in bumped:
             problems.append(f"{stage}: version {before['version']} -> {now['version']}; "
                             "refresh digests (FAREL_UPDATE_STAGE_DIGESTS=1)")
         elif before["digest"] != now["digest"]:
-            problems.append(f"{stage}: output changed but STAGE_VERSIONS[{stage!r}] was not "
-                            "bumped (cached artifacts would be reused silently)")
+            if UPSTREAM[stage] & bumped:
+                problems.append(f"{stage}: output changed because upstream "
+                                f"{sorted(UPSTREAM[stage] & bumped)} was bumped; refresh digests "
+                                "(no version bump needed for this stage)")
+            else:
+                problems.append(f"{stage}: output changed but STAGE_VERSIONS[{stage!r}] was not "
+                                "bumped (cached artifacts would be reused silently)")
     assert not problems, "\n".join(problems)
 
 

@@ -83,6 +83,11 @@ class SplitConfig(FrozenConfig):
     test_frac: float = Field(default=0.2, gt=0.0, lt=1.0)
     seed: int = Field(default=0, ge=0)
     stratify: bool = True
+    group_identical_features: bool = Field(
+        default=True,
+        description="Keep identical feature vectors (including those with conflicting labels) "
+                    "in the same partition (grouped, approximately stratified split)",
+    )
     max_train_instances: int | None = Field(
         default=None, gt=0,
         description="Cap on training rows (stratified subsample of the training partition; "

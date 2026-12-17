@@ -37,7 +37,10 @@ from farel.data.review import BenchmarkReview, DatasetFamily, ReviewDecision, ap
     (None, [], []),
 ])
 def test_description_checks(text, exclusions, flags):
-    assert description_checks(text) == (exclusions, flags)
+    # Short example texts also trigger the documentation-length check, tested separately.
+    got_exclusions, got_flags = description_checks(text)
+    assert [e for e in got_exclusions if e != "insufficient_provenance_documentation"] == exclusions
+    assert got_flags == flags
 
 
 # --------------------------------------------------------------------------- data quality
@@ -171,3 +174,25 @@ def test_manifest_from_inventory_roundtrip(tmp_path):
     assert back == manifest
     cfg = back.data_build_config()
     assert cfg.datasets[0].data_id == 44 and cfg.splits[0].max_train_instances == 100_000
+
+
+@pytest.mark.parametrize("text, name, expected", [
+    ("Subsampling of the dataset credit (44089) with seed=4 args.nrows=2000 " * 2, None,
+     ["upstream_subsample"]),
+    ("Banknote Authentication - benchmark version. Sampling: a fixed random subset of 1,000 out "
+     "of 1,372 source rows, without replacement. " * 2, None, ["upstream_subsample"]),
+    (None, "BNG(kr-vs-kp)", ["upstream_generated_data"]),
+    ("randomly create description", "dummy", ["insufficient_provenance_documentation"]),
+    ("**Author**:   **Source**: Unknown - Date unknown   **Please cite**:", "x",
+     ["insufficient_provenance_documentation"]),
+])
+def test_description_provenance_exclusions(text, name, expected):
+    exclusions, _ = description_checks(text, name)
+    assert exclusions == expected
+
+
+def test_documented_description_is_not_flagged_as_undocumented():
+    text = ("**Author**: Mark Hopkins **Source**: UCI. SPAM E-mail Database. The spam concept "
+            "is diverse: advertisements for products and websites, make money fast schemes, "
+            "chain letters. Our collection of spam e-mails came from our postmaster.")
+    assert description_checks(text, "spambase") == ([], [])

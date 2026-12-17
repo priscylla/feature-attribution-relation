@@ -56,9 +56,10 @@ from farel.storage import ArtifactStore, read_json, read_parquet, write_json, wr
 # because they include upstream IDs. Documentation-only or refactoring changes
 # must not bump versions. tests/integration/test_stage_versions.py fails when
 # a stage's output changes without a version bump.
-STAGE_VERSIONS = {"datasets": 3, "splits": 2, "prepared": 2, "eval_sets": 2}
+STAGE_VERSIONS = {"datasets": 4, "splits": 3, "prepared": 2, "eval_sets": 2}
 ID_COL, Y_COL, YRAW_COL, PART_COL = "_instance_id", "_y", "_y_raw", "partition"
-RESERVED = {ID_COL, Y_COL, YRAW_COL, PART_COL}
+GROUP_COL = "_group"  # hash of the feature vector (identical vectors share a group)
+RESERVED = {ID_COL, Y_COL, YRAW_COL, PART_COL, GROUP_COL}
 
 STAGE_DATASETS, STAGE_SPLITS, STAGE_PREPARED, STAGE_EVAL = (
     "datasets", "splits", "prepared", "eval_sets",
@@ -127,6 +128,17 @@ def materialize_dataset(
         if clash:
             raise ValueError(f"Feature names clash with reserved columns: {sorted(clash)}")
         raw_ids = np.arange(len(raw.X), dtype=np.int64)
+        # Documented row removals (rule.exclude_instances) happen first.
+        removed = rule.excluded_instance_ids if rule is not None else set()
+        unknown = removed - set(range(len(raw_ids)))
+        if unknown:
+            raise ValueError(f"{key}: exclude_instances refers to unknown rows {sorted(unknown)}")
+        if removed:
+            kept_rows = ~np.isin(raw_ids, sorted(removed))
+            raw.X = raw.X.loc[kept_rows].reset_index(drop=True)
+            raw.y = raw.y.loc[kept_rows].reset_index(drop=True)
+            raw.instance_aux = {k: np.asarray(v)[kept_rows] for k, v in raw.instance_aux.items()}
+            raw_ids = raw_ids[kept_rows]
         # Label mapping: decided once, on the full dataset, before any split.
         if raw.y_is_encoded:
             y = raw.y.to_numpy().astype(np.int8)
@@ -180,6 +192,7 @@ def materialize_dataset(
             "rules_version": rules.rules_version,
             "rule": rule.model_dump(mode="json") if rule is not None else None,
             "sentinel_replacements": sentinel_counts,
+            "excluded_instances": sorted(removed),
             "typing": summary.to_dict(),
             # Missingness before and after documented missing-value conventions.
             "missing_rate_raw": missing_raw,
@@ -239,20 +252,32 @@ def materialize_split(store: ArtifactStore, dataset_id: str, config: SplitConfig
                                  "config": config}, [dataset_id])
 
     def writer(out: Path) -> dict[str, Any]:
-        table = read_parquet(store.path(STAGE_DATASETS, dataset_id) / "data.parquet",
-                             columns=[ID_COL, Y_COL])
-        split = make_split(table[ID_COL].to_numpy(), table[Y_COL].to_numpy(), config, dataset_id)
-        split = split.rename(columns={"instance_id": ID_COL, "y": Y_COL})
+        table = read_parquet(store.path(STAGE_DATASETS, dataset_id) / "data.parquet")
+        features = table.drop(columns=[ID_COL, Y_COL, YRAW_COL])
+        groups = feature_vector_groups(features)
+        split = make_split(table[ID_COL].to_numpy(), table[Y_COL].to_numpy(), config, dataset_id,
+                           groups=groups)
+        split = split.rename(columns={"instance_id": ID_COL, "y": Y_COL, "group": GROUP_COL})
         write_parquet(split, out / "split.parquet")
         counts = split.groupby([PART_COL, Y_COL]).size()
+        n_groups = int(pd.Series(groups).nunique())
         return {
             "label_mapping_hash": label_mapping_hash_of(store, dataset_id),
+            "grouped": bool(config.group_identical_features),
+            "n_feature_vector_groups": n_groups,
+            "n_rows_in_shared_groups": int(pd.Series(groups).duplicated(keep=False).sum()),
             "partition_sizes": split[PART_COL].value_counts().sort_index().to_dict(),
             "partition_class_counts": {f"{p}/{c}": int(n) for (p, c), n in counts.items()},
         }
 
     store.get_or_create(STAGE_SPLITS, split_id, writer, config=config, parents=[dataset_id])
     return split_id
+
+
+def feature_vector_groups(features: pd.DataFrame) -> np.ndarray:
+    """Group id per row: identical feature vectors (NaN equal to NaN) share an id."""
+    hashes = pd.util.hash_pandas_object(features.reset_index(drop=True), index=False)
+    return pd.factorize(hashes.to_numpy())[0].astype(np.int64)
 
 
 def load_split(store: ArtifactStore, split_id: str) -> pd.DataFrame:

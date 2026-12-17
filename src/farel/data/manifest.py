@@ -50,7 +50,7 @@ class ManifestEntry(FrozenConfig):
 
 class BenchmarkManifest(FrozenConfig):
     manifest_id: str
-    status: Literal["final", "draft"]
+    status: Literal["final", "draft", "provisional", "superseded"]
     created_at_utc: str
     description: str
     criteria: EligibilityCriteria

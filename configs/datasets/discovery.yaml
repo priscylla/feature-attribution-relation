@@ -13,6 +13,9 @@ sources:
   - label: tabzilla
     kind: task_list_file
     path: configs/datasets/sources/tabzilla.yaml
+  - label: openml-active-binary
+    kind: openml_query
+    filters: {number_classes: "2", status: active}
 
 criteria:
   require_binary_target: true      # C1 (with upstream-binarisation checks)

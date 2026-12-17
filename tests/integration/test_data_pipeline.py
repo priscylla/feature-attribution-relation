@@ -293,3 +293,39 @@ def test_dataset_metadata_records_missingness_and_nonfinite(tmp_path: Path, monk
     assert meta["nonfinite_by_feature"] == {"a": 2}
     assert meta["missing_by_feature"]["count"] == 3
     assert meta["missing_rate"] > meta["missing_rate_raw"]
+
+
+def test_pipeline_keeps_duplicate_rows_in_one_partition_and_removes_rule_rows(
+    tmp_path: Path, monkeypatch
+):
+    from tests.conftest import make_fake_openml_raw
+
+    from farel.data.pipeline import GROUP_COL
+    from farel.data.rules import DatasetRule, DatasetRules, InstanceExclusion
+    from farel.data.sources.base import SOURCES
+    from farel.storage import read_json
+
+    def loader(spec, cache_dir):
+        raw = make_fake_openml_raw(spec.data_id, n=600)
+        dup_src = np.arange(0, 300, 3)
+        raw.X.iloc[dup_src + 300] = raw.X.iloc[dup_src].to_numpy()  # 100 exact copies
+        raw.y.iloc[dup_src + 300] = np.where(np.arange(100) % 4 == 0, "conflict",
+                                             raw.y.iloc[dup_src].to_numpy())
+        raw.y = raw.y.replace({"conflict": "yes"})
+        return raw
+
+    monkeypatch.setitem(SOURCES._items, "openml", loader)
+    rules = DatasetRules(rules_version=1, rules=(DatasetRule(
+        dataset_key="openml-9", exclude_instances=(InstanceExclusion(
+            instance_ids=(5, 6), reason="truncated record", evidence="verified"),)),))
+    store = ArtifactStore(tmp_path / "a")
+    cfg = DataBuildConfig(datasets=(OpenMLDatasetSpec(data_id=9),))
+    row = build_data(cfg, store, tmp_path, rules=rules).iloc[0]
+    split = load_split(store, row.split_id)
+    assert {5, 6}.isdisjoint(set(split[ID_COL]))  # removed rows, ids not renumbered
+    assert (split.groupby(GROUP_COL)["partition"].nunique() == 1).all()
+    summary = store.marker(STAGE_SPLITS, row.split_id)["summary"]
+    # 100 copies made; removing row 6 (a copied source row) breaks one pair: 99 pairs remain
+    assert summary["grouped"] and summary["n_rows_in_shared_groups"] == 198
+    meta = read_json(store.path(STAGE_DATASETS, row.dataset_id) / "metadata.json")
+    assert meta["excluded_instances"] == [5, 6]

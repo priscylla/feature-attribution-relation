@@ -27,6 +27,11 @@ json_values = st.recursive(
 )
 
 
+
+def _make_split_unique(ids, y, config, key):
+    """Split with every instance in its own feature-vector group (no duplicates)."""
+    return make_split(ids, y, config, key, groups=np.asarray(ids))
+
 @SETTINGS
 @given(st.dictionaries(st.text(max_size=6), json_values, max_size=6))
 def test_hash_invariant_to_key_insertion_order(d):
@@ -48,7 +53,7 @@ def test_split_and_subset_invariants(n, pos_rate, seed, max_size):
         y[:10] = 1
         y[10:20] = 0
     ids = rng.choice(10 * n, size=n, replace=False)
-    split = make_split(ids, y, SplitConfig(seed=seed % 7), "ds")
+    split = _make_split_unique(ids, y, SplitConfig(seed=seed % 7), "ds")
     # partitions are disjoint and cover all ids
     assert sorted(split.instance_id.tolist()) == sorted(ids.tolist())
     assert split.instance_id.is_unique
@@ -100,3 +105,21 @@ def test_stratified_order_prefixes_are_proportional(n0, n1, seed):
     m = np.arange(1, len(y) + 1)
     deviation = np.abs(np.cumsum(y_ordered) - m * n1 / len(y))
     assert deviation.max() <= 1.0 + 1e-9
+
+
+@SETTINGS
+@given(
+    n=st.integers(200, 800),
+    dup_share=st.floats(0.0, 0.6),
+    pos_rate=st.floats(0.15, 0.85),
+    seed=st.integers(0, 2**16),
+)
+def test_identical_feature_vectors_never_cross_partitions(n, dup_share, pos_rate, seed):
+    rng = np.random.default_rng(seed)
+    n_groups = max(int(n * (1 - dup_share)), 50)
+    groups = rng.integers(0, n_groups, size=n)
+    y = (rng.random(n) < pos_rate).astype(np.int8)
+    y[:15], y[15:30] = 1, 0
+    split = make_split(np.arange(n), y, SplitConfig(seed=seed % 5), "ds", groups=groups)
+    assert (split.groupby("group")["partition"].nunique() == 1).all()
+    assert set(split.partition) == {"train", "val", "test"}

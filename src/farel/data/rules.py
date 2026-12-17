@@ -10,6 +10,9 @@ dataset stage, before typing, splitting or any experimental intervention:
   never inferred automatically (e.g. zeros are not assumed to be missing).
 * ``unresolved_conventions``: suspected but undocumented conventions; the
   dataset is excluded and the reason is reported.
+* ``exclude_instances``: specific source rows removed with documented evidence
+  (e.g. a verified truncated record). Instance IDs of the remaining rows are
+  unchanged (gaps are kept).
 
 A dataset's own rule entry is part of its artifact identity, so editing a rule
 changes the dataset ID (and everything downstream) only for that dataset.
@@ -47,11 +50,22 @@ class UnresolvedConvention(FrozenConfig):
     action: Literal["exclude"] = "exclude"
 
 
+class InstanceExclusion(FrozenConfig):
+    instance_ids: tuple[int, ...] = Field(min_length=1, description="Source row positions")
+    reason: str = Field(min_length=3)
+    evidence: str = Field(min_length=3)
+
+
 class DatasetRule(FrozenConfig):
     dataset_key: str
     positive_class: PositiveClassRule | None = None
     missing_value_sentinels: tuple[SentinelRule, ...] = ()
     unresolved_conventions: tuple[UnresolvedConvention, ...] = ()
+    exclude_instances: tuple[InstanceExclusion, ...] = ()
+
+    @property
+    def excluded_instance_ids(self) -> set[int]:
+        return {i for e in self.exclude_instances for i in e.instance_ids}
 
     @property
     def excluded(self) -> bool:

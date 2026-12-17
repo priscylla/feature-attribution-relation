@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+import numpy as np
 import pandas as pd
 from pydantic import Field
 
@@ -43,9 +44,14 @@ from farel.data.target import encode_binary_target
 
 class SourceEntry(FrozenConfig):
     label: str
-    kind: Literal["openml_suite", "openml_task", "openml_dataset", "task_list_file"]
+    kind: Literal["openml_suite", "openml_task", "openml_dataset", "task_list_file",
+                  "openml_query"]
     ids: tuple[int, ...] = ()
     path: str | None = None
+    filters: dict[str, str] = Field(
+        default_factory=dict,
+        description="openml_query: OpenML dataset-list filters, e.g. number_classes: '2', "
+                    "status: active")
 
 
 class DiscoveryConfig(FrozenConfig):
@@ -74,6 +80,10 @@ class MetadataProvider(Protocol):
         features (list of dicts: name, data_type, n_missing, nominal_values)."""
         ...
 
+    def query_datasets(self, filters: dict[str, str]) -> list[int]:
+        """Dataset ids matching OpenML list filters."""
+        ...
+
 
 def _chunks(items: list[int], size: int) -> Iterable[list[int]]:
     for i in range(0, len(items), size):
@@ -93,6 +103,12 @@ class OpenMLMetadataProvider:
         import openml
 
         return [int(t) for t in openml.study.get_suite(suite_id).tasks]
+
+    def query_datasets(self, filters: dict[str, str]) -> list[int]:
+        import openml
+
+        df = openml.datasets.list_datasets(output_format="dataframe", **filters)
+        return sorted(int(d) for d in df["did"]) if len(df) else []
 
     def suite_info(self, suite_id: int) -> dict[str, Any]:
         import openml
@@ -165,6 +181,7 @@ class OpenMLMetadataProvider:
             return [str(s) for s in v]
 
         return {
+            "name": ds.name,
             "description": ds.description,
             "md5_checksum": getattr(ds, "md5_checksum", None),
             "upload_date": str(getattr(ds, "upload_date", None)),
@@ -201,7 +218,11 @@ def summarise_feature_metadata(
     tgt = by_name[target]
     n_missing = sum(f["n_missing"] for f in predictors)
     cells = (n_instances or 0) * len(predictors)
-    desc_exclusions, desc_flags = description_checks(meta.get("description"))
+    # Only providers that supply descriptions are checked (offline fakes may not).
+    desc_exclusions, desc_flags = (
+        description_checks(meta.get("description"), meta.get("name"))
+        if "description" in meta else ([], [])
+    )
     return {
         "description_exclusions": desc_exclusions,
         "description_flags": desc_flags,
@@ -237,6 +258,10 @@ def collect_references(
         elif src.kind == "openml_dataset":
             rows += [{"source_label": src.label, "source_ref": f"dataset:{d}", "task_id": None,
                       "data_id": d} for d in src.ids]
+        elif src.kind == "openml_query":
+            ref = "query:" + ",".join(f"{k}={v}" for k, v in sorted(src.filters.items()))
+            rows += [{"source_label": src.label, "source_ref": ref, "task_id": None,
+                      "data_id": d} for d in provider.query_datasets(dict(src.filters))]
         elif src.kind == "task_list_file":
             if not src.path:
                 raise ValueError(f"Source {src.label!r} needs a path")
@@ -446,9 +471,17 @@ def inventory_funnel(inventory: pd.DataFrame) -> pd.DataFrame:
 
 
 def _related(inventory: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Related-dataset detection among candidates that passed tier 1.
+
+    Candidates excluded during resolution or tier 1 (status, size, minority,
+    task type) are skipped: pairwise comparison over all OpenML uploads would be
+    quadratic in the pool size, and these candidates cannot enter the benchmark.
+    """
     records = []
     for r in inventory.to_dict("records"):
         if not isinstance(r.get("dataset_key"), str):
+            continue
+        if r.get("excluded_at_tier") in ("resolution", "tier1"):
             continue
         sizes = [r.get("minority_size"), r.get("majority_size")]
         counts = tuple(sorted(int(s) for s in sizes)) if all(
@@ -525,9 +558,12 @@ def run_data_checks(
                 "excluded", f"load_failed:{type(exc).__name__}"
             ]
             continue
+        rule = rules.for_dataset(r["dataset_key"])
         keep = ~y_raw.isna().to_numpy()
+        if rule is not None and rule.excluded_instance_ids:
+            keep &= ~np.isin(np.arange(len(X)), sorted(rule.excluded_instance_ids))
         X, y_raw = X.loc[keep].reset_index(drop=True), y_raw.loc[keep].reset_index(drop=True)
-        X, _ = apply_sentinels(X, rules.for_dataset(r["dataset_key"]))
+        X, _ = apply_sentinels(X, rule)
         feats = type_features(X, source_types, typing_config,
                               overrides.for_dataset(r["dataset_key"]))
         summary = summarise_typing(feats)
@@ -551,7 +587,6 @@ def run_data_checks(
         for qk, qv in quality.items():
             inv.loc[idx, f"q_{qk}"] = qv
         inv.loc[idx, "missing_rate_effective"] = missing_eff
-        rule = rules.for_dataset(r["dataset_key"])
         doc = rule.positive_class if rule is not None else None
         try:
             _, _, tinfo = encode_binary_target(
