@@ -78,3 +78,31 @@
 - HIGGS: the truncated record is **removed** (dataset rule `exclude_instances`, datasets stage v4). Verified recovery from the UCI file was possible but not used, which keeps the dataset a subset of its OpenML source.
 - wilt: **excluded** (C10). Train and test samples drawn with different sampling designs were merged, and all segments come from one image (spatial dependence). Principle: a merged predefined split is acceptable only when both parts follow the same sampling design.
 - Pilot: MagicTelescope, spambase and qsar-biodeg (approved).
+
+## Second amendment (2026-12-17): C5 lowered to n ≥ 500
+
+- **C5** becomes n ≥ 500 (previously 1,000). All other criteria are unchanged, including the feature-count range 5 ≤ d ≤ 500.
+- **External candidates.** UCI and PMLB are screened with the same provenance, data-quality and duplicate requirements, and their overlap with OpenML is detected by a content fingerprint that is independent of row order, column order and names, float precision and label coding (`farel.data.external`). This screening (step 2) needs the project lead's explicit authorisation; it has been prepared but **not reviewed or included**.
+
+## Third amendment (2026-12-17): size-banded C6
+
+| Dataset size | Minority class in full dataset | Expected minority in test partition (20%) |
+|---|---|---|
+| 500–999 rows | ≥ 75 | ≥ 15 |
+| ≥ 1,000 rows | ≥ 150 | ≥ 30 |
+
+- The minimum subgroup size for class-specific local analyses stays at **30** (explanation-subset flags).
+- Implemented as `EligibilityCriteria.minority_requirements`. The legacy single threshold remains readable for benchmark-v1/v2.
+
+**Data origin.** Every benchmark dataset is classified, with evidence, as:
+- **empirical:** real-world measurements or records;
+- **artificial:** a mathematical or statistical generator;
+- **simulated:** a domain simulator.
+
+The classification lives in `configs/datasets/dataset_origin.yaml`, is recorded in the manifest, and results are reported by origin.
+
+**Outcome of the OpenML re-screening** (draft benchmark-v3; see [benchmark-v3-draft.md](../datasets/benchmark-v3-draft.md)):
+- **C5 change:** adds wdbc.
+- **Banded C6:** admits 8 more candidates past C6, but none becomes eligible.
+  - seven fail other approved criteria with documented reasons (binarised multi-class targets, categorical predictors, multi-label target);
+  - kc2 fails the duplicate rule (28.2% duplicate and 22.6% conflicting rows).
