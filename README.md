@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1, milestones M0–M2 complete.** The final benchmark is benchmark-v5: 22 datasets, 18 independent dataset-family units ([docs/datasets/benchmark-v5.md](docs/datasets/benchmark-v5.md), manifest `configs/benchmark/benchmark-v5.yaml`). Models, attributions and agreement metrics come in M3–M6; M3 awaits approval of its decisions.
+Status: **Phase 1, milestones M0–M2 complete (approved).** The final, frozen benchmark is benchmark-v5: 22 datasets, 18 independent dataset-family units ([docs/datasets/benchmark-v5.md](docs/datasets/benchmark-v5.md), manifest `configs/benchmark/benchmark-v5.yaml`). Models, attributions and agreement metrics come in M3–M6; M3 awaits approval of its decisions.
 
 ## Setup
 

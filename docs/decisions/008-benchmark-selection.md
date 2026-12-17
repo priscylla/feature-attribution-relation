@@ -167,3 +167,10 @@ benchmark-v1 to v4 are marked `superseded` and kept for the selection history. S
 **Reproducibility:**
 - The UCI/PMLB screening, the committed screening snapshots and the benchmark verification are package commands: `farel data external`, `farel data snapshot`, `farel data verify`.
 - Both v5 screening runs were made at a clean commit.
+
+## Sixth amendment (2026-12-17): benchmark freeze
+
+The project lead approved the completion of M2 and **froze benchmark-v5 and the eligibility criteria**. No further dataset expansion is necessary.
+- The manifest `configs/benchmark/benchmark-v5.yaml` is pinned by its SHA-256 in `tests/unit/test_benchmark_manifest.py`. The criteria in `configs/datasets/discovery.yaml` must equal the manifest's criteria.
+- Any change to datasets, versions, positive classes, criteria, split or explanation-subset settings requires a new decision by the project lead and a new manifest id.
+- Pipeline changes that do not alter the benchmark's composition or settings are not covered by the freeze. Changes to preprocessing (the prepared stage) still need approval under ADR-002/005.

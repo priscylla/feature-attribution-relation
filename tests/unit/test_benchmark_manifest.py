@@ -136,3 +136,26 @@ def test_origin_file_is_valid_and_covers_the_latest_manifest():
         pytest.skip(f"{latest.manifest_id} predates origin classification")
     for e in latest.entries:
         assert e.data_origin == origins.of(e.dataset_key) is not None
+
+
+# Benchmark freeze (project lead, 2026-12-17; ADR-008 sixth amendment). Any change to the final
+# manifest or to the eligibility criteria fails here and requires a new approved decision.
+FROZEN_MANIFEST = "benchmark-v5.yaml"
+FROZEN_MANIFEST_SHA256 = "87d066a4c4a783ed4913a6f7feeae5e22dfd8fff05108ac8bb39b501da9c82be"
+
+
+def test_final_benchmark_is_frozen():
+    import hashlib
+
+    final = _final()
+    assert final.manifest_id == "benchmark-v5"
+    data = (BENCHMARK_DIR / FROZEN_MANIFEST).read_bytes()
+    assert hashlib.sha256(data).hexdigest() == FROZEN_MANIFEST_SHA256
+    assert len(final.entries) == 22
+    units = {e.family_id or e.dataset_key for e in final.entries}
+    assert len(units) == 18
+
+
+def test_eligibility_criteria_are_frozen_at_the_final_manifest():
+    discovery = load_config(REPO / "configs" / "datasets" / "discovery.yaml", DiscoveryConfig)
+    assert discovery.criteria == _final().criteria
