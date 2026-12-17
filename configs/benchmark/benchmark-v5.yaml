@@ -2,8 +2,10 @@
 # Changes require a new manifest id and project-lead approval.
 # Approved by the project lead on 2026-12-17 as the final benchmark: 22 datasets, 18
 # independent dataset-family units. Supersedes benchmark-v1 to v4.
+# Superseded on 2026-12-17 by the final benchmark-v6: Taiwanese bankruptcy, Polish bankruptcy and
+# APSFailure excluded under C11 (review v14). Kept unchanged otherwise for the selection history.
 manifest_id: benchmark-v5
-status: final
+status: superseded
 created_at_utc: '2026-12-17T19:57:39+00:00'
 description: 'Final benchmark (approved by the project lead on 2026-12-17): numeric-only, native binary
   tabular datasets from OpenML and UCI (PMLB screened, none eligible), selected with criteria C1-C10 (C5

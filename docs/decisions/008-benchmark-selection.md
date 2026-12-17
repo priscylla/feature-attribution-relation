@@ -174,3 +174,55 @@ The project lead approved the completion of M2 and **froze benchmark-v5 and the 
 - The manifest `configs/benchmark/benchmark-v5.yaml` is pinned by its SHA-256 in `tests/unit/test_benchmark_manifest.py`. The criteria in `configs/datasets/discovery.yaml` must equal the manifest's criteria.
 - Any change to datasets, versions, positive classes, criteria, split or explanation-subset settings requires a new decision by the project lead and a new manifest id.
 - Pipeline changes that do not alter the benchmark's composition or settings are not covered by the freeze. Changes to preprocessing (the prepared stage) still need approval under ADR-002/005.
+
+## Seventh amendment (2026-12-17): numerical data-quality criterion C11 and final benchmark-v6
+
+**Decision by the project lead.** Taiwanese bankruptcy (openml-46962), Polish bankruptcy (openml-46950) and APSFailure (openml-41138) are excluded because of their extreme numerical values and the preprocessing instability found during the M3 review (proposal revision 2, P0):
+- winsorisation is **not** implemented;
+- the original preprocessing protocol is kept (training-derived median imputation and standardisation, ADR-002/005);
+- no replacement datasets are sought.
+
+The exclusions are recorded in review v14.
+
+**Criterion C11 (numerical range under the approved preprocessing).**
+- *Definition:* after training-derived median imputation and standardisation on the benchmark split (seed 0), every value in every partition (training, validation, test) must satisfy |z| ≤ 100, i.e. lie within 100 training standard deviations of the training mean.
+- *Where it is evaluated:* at the prepared stage, for every dataset that satisfies C1–C10, because it depends on the split and on the fitted preprocessing.
+- *Implementation:*
+  - `EligibilityCriteria.max_abs_standardized_value` (= 100 in `configs/datasets/discovery.yaml`);
+  - `farel data verify` reports the statistics and fails on a violation;
+  - the committed evidence for all 22 benchmark-v5 datasets is in `docs/datasets/benchmark-v6-numerical-check.csv`, which a test checks against the manifest.
+
+**Rationale.** Under the approved preprocessing, values far outside the training distribution have the following effects. They are stated as potential mechanisms, not measured outcomes:
+- *Training.* Training rows with very large |z| contribute disproportionately large gradients and dominate the scaling statistics of their feature. APSFailure has 43 training rows above 100; one training row holds 8.58 × 10⁹ in three features.
+- *Predicted probabilities.* Logistic regression is linear in the input, and ReLU networks are piecewise linear (linear along any ray far from the data). At |z| of 10³–10¹⁰ the logit is dominated by that single value, so p1 saturates at 0 or 1, and confidence, p_true and log-loss become functions of the outlier rather than of the model state. Validation log-loss and log-loss-based selection can be dominated by single rows.
+- *Attribution agreement.*
+  - Input-scaled methods (Input × Gradient, Integrated Gradients, DeepLIFT, GradientSHAP) grow with x − baseline, so for affected instances the extreme feature dominates their attributions.
+  - Gradient-only methods (Saliency, Guided Backpropagation) do not scale with the input.
+  - Perturbation methods (Occlusion, LIME, KernelSHAP) replace the value with a baseline or background value, which produces very large output changes.
+
+  Agreement between these method groups would then reflect input scale rather than model performance. Large input ranges also strain numerical integration (Integrated Gradients) and float32 precision.
+
+**Threshold choice (stated transparently).** The value 100 was set *after* the project lead's decision and after the values had been inspected. Any threshold between 68 and 422 gives the same result on the 22 benchmark-v5 datasets:
+
+| Threshold | Datasets failing |
+|---|---|
+| 25 | 7 (adds spambase, pc3, pc4, HIGGS) |
+| 50 | 4 (adds spambase: 67.8, one test cell) |
+| 68–422 | the 3 excluded datasets |
+| 500 | 2 (APSFailure, maximum 423, would pass) |
+
+A threshold of 100 is a round value inside the stable interval. Spambase (67.8) is the closest remaining dataset.
+
+**No claim of data errors.** The extreme values are recorded values of the source data. No claim is made that they are erroneous, corrupted or undocumented sentinel codes. The evidence in review v14 reports only measured values, and C11 concerns their numerical effect under the approved preprocessing.
+
+**Consequences.**
+- The benchmark has no remaining dataset with missing values, so median imputation is not exercised on it (it remains part of the protocol and is covered by tests).
+- The minimum minority share rises to 9.2% (HTRU2), and no explanation subset falls below 30 minority instances.
+- The exclusion removes the three most imbalanced and most heavy-tailed empirical datasets (all financial or industrial). RQ1 claims must not be extended to such data.
+
+**Result:** `configs/benchmark/benchmark-v6.yaml` (status `final`): **19 datasets, 15 independent dataset-family units**.
+- empirical: 11 datasets = 8 units;
+- artificial: 5 datasets = 4 units;
+- simulated: 3 datasets = 3 units.
+
+benchmark-v5 is marked `superseded`. The freeze of the sixth amendment now applies to benchmark-v6 and to the criteria including C11. See [benchmark-v6.md](../datasets/benchmark-v6.md).

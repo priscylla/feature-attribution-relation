@@ -1,6 +1,8 @@
 # Benchmark v5: final benchmark (approved 2026-12-17)
 
-**Status: final and frozen.** The project lead approved it on 2026-12-17 (manifest status `final`) and froze the benchmark and its eligibility criteria; no further dataset expansion (ADR-008, sixth amendment). A test pins the manifest's SHA-256 and the criteria. It supersedes benchmark-v1 to v4; the full selection history is listed in section 6.
+> **Superseded** on 2026-12-17 by the final [benchmark-v6](benchmark-v6.md): Taiwanese bankruptcy, Polish bankruptcy and APSFailure excluded under the numerical criterion C11 (ADR-008, seventh amendment). Kept unchanged otherwise for the selection history.
+
+**Status (until superseded): final and frozen.** The project lead approved it on 2026-12-17 (manifest status `final`) and froze the benchmark and its eligibility criteria; no further dataset expansion (ADR-008, sixth amendment). A test pins the manifest's SHA-256 and the criteria. It supersedes benchmark-v1 to v4; the full selection history is listed in section 6.
 - **Scope:** numeric-only, natively binary tabular classification datasets from OpenML and UCI. PMLB was screened, but none of its datasets is eligible.
 - **Criteria:** C1–C10 of [ADR-008](../decisions/008-benchmark-selection.md), with C5 = n ≥ 500 and size-banded C6. They are applied unchanged to every repository, together with the same provenance, data-quality, duplicate and dependence requirements.
 - **Independence from outcomes:** selection used no model performance or attribution agreement.

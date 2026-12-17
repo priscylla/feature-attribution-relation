@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
-# (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
+# (C1-C10, see docs/datasets/benchmark-v1.md; C11, ADR-008 seventh amendment) and its evidence. Increment
 # review_version on every change.
-review_version: 13
+review_version: 14
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -364,13 +364,20 @@ decisions:
     the OpenML version merges both (261 diseased in total: 1.7% vs 37% diseased). All observations are
     segments of one Quickbird image.'
 - dataset_key: openml-41138
-  decision: include
-  resolves:
-  - review_provenance:predefined_split
-  - review_quality:possible_sentinel_codes
-  reason: The challenge's predefined train/test split is not used (our stratified split applies). The
-    three large values are single cells of one counter feature, not a repeated code.
-  evidence: Values 999, 9999 and 99999 occur once each, all in feature by_000.
+  decision: exclude
+  criteria:
+  - C11
+  reason: 'Project lead decision (2026-12-17, review v14): excluded under C11. Standardised values up
+    to 423 training standard deviations, including 43 training rows above 100.'
+  evidence: 'Maximum |z| = 423 (test row; cs_007, recorded value 1.29e7, training maximum 2.95e6). 85
+    cells in 71 rows exceed |z| = 100 (43 training, 15 test, 13 validation; 2 rows in the explanation
+    subset). One training row holds the value 8.5843e9 in three features (ad_000, cf_000, co_000; training
+    99th percentiles 4,176, 378 and 5,420), giving |z| = 213.5 there. Training maximum |z| = 213.5. No
+    claim is made that these values are erroneous or sentinel codes; the exclusion concerns their numerical
+    effect under the approved preprocessing (training-median imputation and standardisation, benchmark
+    split seed 0). Statistics: docs/datasets/benchmark-v6-numerical-check.csv. Previously included (resolved
+    flags review_provenance:predefined_split and review_quality:possible_sentinel_codes; the challenge''s
+    train/test parts were verified to share feature distributions).'
 - dataset_key: openml-1485
   decision: include
   resolves:
@@ -651,7 +658,8 @@ decisions:
   decision: exclude
   criteria:
   - C9
-  reason: TabArena re-upload of APSFailure; openml-41138 (in AMLB and TabZilla) is used.
+  reason: TabArena re-upload of APSFailure; openml-41138 (in AMLB and TabZilla) was the version kept,
+    and is itself excluded under C11 (review v14).
   evidence: 'Description: ''curated for TabArena''; original source IDA2016Challenge, identical size and
     class counts.'
 - dataset_key: openml-46979
@@ -737,11 +745,19 @@ decisions:
   evidence: The file is sorted by class (runs-test z strongly negative); rows are independent records
     and the stratified random split removes the ordering.
 - dataset_key: openml-46950
-  decision: include
-  resolves:
-  - review_quality:duplicate_rows
-  reason: Duplicate rate below the 10% exclusion threshold.
-  evidence: 1.0% duplicate rows, no conflicting labels.
+  decision: exclude
+  criteria:
+  - C11
+  reason: 'Project lead decision (2026-12-17, review v14): excluded under C11. Standardised values up
+    to 8,747 training standard deviations in validation and test rows.'
+  evidence: 'Maximum |z| = 8,747 (test row; inventory_turnover_ratio, recorded value 4.82e6, training
+    99th percentile 670, training maximum 24,742). 53 cells in 19 rows exceed |z| = 100 (10 test rows,
+    9 validation rows; 2 rows in the explanation subset), across heavy-tailed ratio features (e.g. sales_growth_ratio
+    7,661.5 vs training 99th percentile 2.8). Training maximum |z| = 59.3. No claim is made that these
+    values are erroneous or sentinel codes; the exclusion concerns their numerical effect under the approved
+    preprocessing (training-median imputation and standardisation, benchmark split seed 0). Statistics:
+    docs/datasets/benchmark-v6-numerical-check.csv. Previously included (resolved flag review_quality:duplicate_rows:
+    1.0% duplicate rows, no conflicting labels).'
 - dataset_key: openml-350
   decision: exclude
   criteria:
@@ -894,8 +910,8 @@ decisions:
   decision: exclude
   criteria:
   - C9
-  reason: 'Related version of the included Polish bankruptcy data (openml-46950, fifth forecasting year):
-    all five forecasting-horizon files combined.'
+  reason: 'Related version of the Polish bankruptcy data (openml-46950, fifth forecasting year; itself
+    excluded under C11 in review v14): all five forecasting-horizon files combined.'
   evidence: Same source (Zieba et al. 2016); 43,405 rows = the five yearly files; one version per related
     group.
 - dataset_key: uci-367
@@ -960,7 +976,8 @@ decisions:
   decision: exclude
   criteria:
   - C9
-  reason: Version of the included Taiwanese bankruptcy data (openml-46962).
+  reason: Version of the Taiwanese bankruptcy data (openml-46962; itself excluded under C11 in review
+    v14).
   evidence: Same 6,819 companies; the UCI file has one additional constant column ('Net Income Flag')
     removed in the TabArena version.
 - dataset_key: uci-722
@@ -1044,6 +1061,19 @@ decisions:
     identifiers. Messidor errata list 13 duplicate image pairs (two with inconsistent grades). Checks
     that passed: the three binary predictors are declared Binary (0/1, ADR-002); the AM/FM classifier
     output shows no leakage evidence (DR rate 50.1% vs 54.6%).'
+- dataset_key: openml-46962
+  decision: exclude
+  criteria:
+  - C11
+  reason: 'Project lead decision (2026-12-17, review v14): excluded under C11. Standardised values far
+    beyond 100 training standard deviations in validation and test rows.'
+  evidence: 'Maximum |z| = 4.16e10 (validation row; feature Fixed_Assets_to_Assets, recorded value 8.32e9,
+    while the training values of this feature lie in [0, 1] with standard deviation 0.20). 4 cells in
+    4 rows exceed |z| = 100 (3 validation, 1 test; 1 of them in the explanation subset). Several features
+    combine values in [0, 1] with values of order 1e9-1e10 (e.g. Total_Debt_to_Net_Worth: training maximum
+    5.93e9, median 0.0056). Training maximum |z| = 64.0. No claim is made that these values are erroneous
+    or sentinel codes; the exclusion concerns their numerical effect under the approved preprocessing
+    (training-median imputation and standardisation, benchmark split seed 0). Statistics: docs/datasets/benchmark-v6-numerical-check.csv.'
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude

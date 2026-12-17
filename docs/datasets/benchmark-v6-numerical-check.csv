@@ -1,0 +1,23 @@
+dataset_key,name,data_origin,family_id,max_abs_z,max_abs_z_partition,max_abs_z_feature,max_abs_z_train,c11_threshold,cells_above,rows_above,rows_above_train,rows_above_val,rows_above_test,rows_above_in_explanation_subset,features_above,c11_pass,in_benchmark_v6
+openml-46962,taiwanese_bankruptcy_prediction,empirical,,41628930048.0,val,Fixed_Assets_to_Assets,63.9531,100,4,4,0,3,1,1,4,False,False
+openml-46950,polish_companies_bankruptcy,empirical,,8747.0479,test,inventory_turnover_ratio,59.2778,100,53,19,0,9,10,2,38,False,False
+openml-41138,APSFailure,empirical,,422.6791,test,cs_007,213.5392,100,85,71,43,13,15,2,53,False,False
+openml-44,spambase,empirical,,67.8053,test,char_freq_%23,43.0645,100,0,0,0,0,0,0,0,True,True
+openml-1050,pc3,empirical,nasa-mdp,28.5162,train,HALSTEAD_EFFORT,28.5162,100,0,0,0,0,0,0,0,True,True
+openml-23512,higgs,simulated,,26.5411,train,m_jj,26.5411,100,0,0,0,0,0,0,0,True,True
+openml-1049,pc4,empirical,nasa-mdp,25.6819,train,HALSTEAD_CONTENT,25.6819,100,0,0,0,0,0,0,0,True,True
+openml-1494,qsar-biodeg,empirical,,24.1253,train,V23,24.1253,100,0,0,0,0,0,0,0,True,True
+openml-46951,Pumpkin_Seeds,empirical,koklu-cvs-morphology,19.5417,train,Solidity,19.5417,100,0,0,0,0,0,0,0,True,True
+openml-1120,MagicTelescope,simulated,,12.9807,train,fWidth:,12.9807,100,0,0,0,0,0,0,0,True,True
+openml-1510,wdbc,empirical,,11.6026,train,V17,11.6026,100,0,0,0,0,0,0,0,True,True
+openml-45558,Pulsar-Dataset-HTRU2,empirical,,10.6656,test,Profile_kurtosis,10.3439,100,0,0,0,0,0,0,0,True,True
+openml-1479,hill-valley,artificial,,7.9862,test,V15,6.783,100,0,0,0,0,0,0,0,True,True
+openml-1485,madelon,artificial,,6.0294,test,V310,5.4529,100,0,0,0,0,0,0,0,True,True
+openml-1496,ringnorm,artificial,delve-breiman,5.761,train,V18,5.761,100,0,0,0,0,0,0,0,True,True
+uci-850,Raisin,empirical,koklu-cvs-morphology,5.56,train,Extent,5.56,100,0,0,0,0,0,0,0,True,True
+uci-545,Rice (Cammeo and Osmancik),empirical,koklu-cvs-morphology,5.1747,train,Eccentricity,5.1747,100,0,0,0,0,0,0,0,True,True
+openml-1507,twonorm,artificial,delve-breiman,5.1302,train,V5,5.1302,100,0,0,0,0,0,0,0,True,True
+openml-1489,phoneme,empirical,,4.5654,train,V5,4.5654,100,0,0,0,0,0,0,0,True,True
+openml-45566,SantanderCustomerSatisfaction,empirical,,4.5246,val,var_31,4.4669,100,0,0,0,0,0,0,0,True,True
+openml-46298,electrical_grid_stability_simulated_classification,simulated,,2.8981,test,p1,2.8195,100,0,0,0,0,0,0,0,True,True
+openml-1547,autoUniv-au1-1000,artificial,,1.9014,train,V6,1.9014,100,0,0,0,0,0,0,0,True,True

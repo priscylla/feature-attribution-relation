@@ -1,5 +1,5 @@
 # Candidate pool for the primary benchmark (ADR-004).
-# Inclusion criteria C1-C8 approved by the project lead on 2026-12-17 (ADR-008);
+# Inclusion criteria approved by the project lead on 2026-12-17 (ADR-008);
 # C5 amended to n >= 500 (ADR-008, second amendment).
 sources:
   - label: openml-cc18
@@ -33,5 +33,9 @@ criteria:
     - {min_instances: 500, min_minority: 75, min_test_minority: 15}
     - {min_instances: 1000, min_minority: 150, min_test_minority: 30}
   test_fraction: 0.2
+  # C11 (seventh amendment, 2026-12-17): numerical range under the approved preprocessing
+  # (training-median imputation + training standardisation, benchmark split): |z| <= 100 in
+  # every partition. Evaluated at the prepared stage (`farel data verify`).
+  max_abs_standardized_value: 100
 
 feature_overlap_threshold: 0.8

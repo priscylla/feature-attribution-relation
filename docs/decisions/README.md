@@ -11,7 +11,7 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [005](005-routine-engineering-defaults.md) | Routine engineering defaults | Accepted |
 | [006](006-scope-rq4-rq5-removed.md) | Scope narrowed to model performance (RQ4, RQ5 removed) | Accepted (amended) |
 | [007](007-dataset-rules.md) | Dataset-specific rules: missing-value sentinels, positive class, unresolved conventions | Accepted |
-| [008](008-benchmark-selection.md) | Benchmark selection (criteria C1–C10), amendments (expansion, C5 ≥ 500, banded C6, data origin, external repositories, final benchmark-v5) | Accepted |
+| [008](008-benchmark-selection.md) | Benchmark selection (criteria C1–C10), amendments (expansion, C5 ≥ 500, banded C6, data origin, external repositories, benchmark-v5, freeze, numerical criterion C11 and final benchmark-v6) | Accepted |
 | [009](009-cache-invalidation-and-integrity.md) | Cache invalidation via stage implementation versions; artifact integrity | Accepted |
 | [010](010-attribution-libraries-and-target.md) | Attribution libraries, unified interface, primary target (positive-class logit) | Accepted (method configuration pending) |
 

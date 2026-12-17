@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1, milestones M0–M2 complete (approved).** The final, frozen benchmark is benchmark-v5: 22 datasets, 18 independent dataset-family units ([docs/datasets/benchmark-v5.md](docs/datasets/benchmark-v5.md), manifest `configs/benchmark/benchmark-v5.yaml`). Models, attributions and agreement metrics come in M3–M6; M3 awaits approval of its decisions.
+Status: **Phase 1, milestones M0–M2 complete (approved).** The final, frozen benchmark is benchmark-v6: 19 datasets, 15 independent dataset-family units ([docs/datasets/benchmark-v6.md](docs/datasets/benchmark-v6.md), manifest `configs/benchmark/benchmark-v6.yaml`). Models, attributions and agreement metrics come in M3–M6; M3 awaits approval of its decisions.
 
 ## Setup
 
@@ -31,10 +31,10 @@ uv run farel data external --inventory <inventory dir> --out <dir>
 uv run farel data manifest --inventory <dir> --external <dir>/external_screening.csv \
   --out <file> --id <id> --max-train 100000 [--final]
 uv run farel data snapshot --inventory <dir> --external <csv> --prefix docs/datasets/<id> --manifest <file>
-uv run farel data verify --manifest configs/benchmark/benchmark-v5.yaml
+uv run farel data verify --manifest configs/benchmark/benchmark-v6.yaml   # integrity, positive classes, C11
 uv run farel store verify
 
-# Full reproduction of the final benchmark: docs/datasets/benchmark-v5.md, section 7
+# Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
 
 Artifacts go to `artifacts/<stage>/<artifact_id>/`. Each artifact is immutable, written atomically, and has a `_COMPLETE.json` marker recording its config, parent IDs, environment and timing. A rerun reuses complete artifacts.

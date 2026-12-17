@@ -139,22 +139,45 @@ def test_origin_file_is_valid_and_covers_the_latest_manifest():
         assert e.data_origin == origins.of(e.dataset_key) is not None
 
 
-# Benchmark freeze (project lead, 2026-12-17; ADR-008 sixth amendment). Any change to the final
-# manifest or to the eligibility criteria fails here and requires a new approved decision.
-FROZEN_MANIFEST = "benchmark-v5.yaml"
-FROZEN_MANIFEST_SHA256 = "87d066a4c4a783ed4913a6f7feeae5e22dfd8fff05108ac8bb39b501da9c82be"
+# Benchmark freeze (project lead, 2026-12-17; ADR-008 sixth and seventh amendments). Any change
+# to the final manifest or to the eligibility criteria fails here and requires a new approved
+# decision.
+FROZEN_MANIFEST = "benchmark-v6.yaml"
+FROZEN_MANIFEST_SHA256 = "3c846400eeff4760b7f66bec3020ff9c6780dbe408f0e27b0ea71881b0c6b32e"
 
 
 def test_final_benchmark_is_frozen():
     import hashlib
 
     final = _final()
-    assert final.manifest_id == "benchmark-v5"
+    assert final.manifest_id == "benchmark-v6"
     data = (BENCHMARK_DIR / FROZEN_MANIFEST).read_bytes()
     assert hashlib.sha256(data).hexdigest() == FROZEN_MANIFEST_SHA256
-    assert len(final.entries) == 22
+    assert len(final.entries) == 19
     units = {e.family_id or e.dataset_key for e in final.entries}
-    assert len(units) == 18
+    assert len(units) == 15
+
+
+def test_numerical_criterion_c11_applied_consistently():
+    """C11 evidence (all benchmark-v5 datasets) agrees with the final manifest and the review."""
+    import pandas as pd
+
+    final = _final()
+    threshold = final.criteria.max_abs_standardized_value
+    assert threshold == 100
+    check = pd.read_csv(REPO / "docs" / "datasets" / "benchmark-v6-numerical-check.csv")
+    v5 = BenchmarkManifest.from_yaml(BENCHMARK_DIR / "benchmark-v5.yaml")
+    assert set(check.dataset_key) == {e.dataset_key for e in v5.entries}
+    assert (check.c11_threshold == threshold).all()
+    assert (check.c11_pass == (check.max_abs_z <= threshold)).all()
+    assert (check.c11_pass == (check.cells_above == 0)).all()
+    final_keys = {e.dataset_key for e in final.entries}
+    assert set(check.loc[check.c11_pass, "dataset_key"]) == final_keys
+    for key in check.loc[~check.c11_pass, "dataset_key"]:
+        decision = REVIEW.decision(key)
+        assert decision is not None and decision.decision == "exclude"
+        assert decision.criteria == ("C11",)
+    assert (check.in_benchmark_v6 == check.dataset_key.isin(final_keys)).all()
 
 
 def test_eligibility_criteria_are_frozen_at_the_final_manifest():

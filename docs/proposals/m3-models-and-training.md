@@ -1,30 +1,31 @@
 # M3 proposal: models, training, checkpoints and prediction records
 
-**Status: proposal for approval (revision 2, 2026-12-17). Nothing in this document is implemented.**
-- **Revision 2** revises revision 1 in light of the final, frozen benchmark-v5 (22 datasets, 18 units). The main changes are listed at the end.
+**Status: proposal for approval (revision 3, 2026-12-17). Nothing in this document is implemented.**
+- **Revision 3** updates revision 2 for the final benchmark-v6 (19 datasets, 15 units). The project lead resolved P0 by excluding the three datasets with extreme values (criterion C11); winsorisation is not implemented and the original preprocessing is kept. The changes are listed at the end.
 - **Fixed constraints:**
   - ADR-010: the positive-class logit is the primary attribution target; models must stay compatible with Captum, `lime` and `shap`;
   - ADR-006: RQ1–RQ3 only, basic architecture and training metadata only, no complexity analysis;
-  - the frozen data layer of M0–M2.
+  - the data layer of M0–M2 and the final benchmark-v6, including its preprocessing (training-median imputation and standardisation).
 
 M3 produces, for every training run, the model states (checkpoints) and the per-instance prediction records. E1 (training dynamics) and E9 (local analysis) need them, and E2–E6 reuse them. Attribution configuration is decided before M5; this proposal only ensures M3 stores what M5 needs.
 
-## 0. What benchmark-v5 implies for M3
+## 0. What benchmark-v6 implies for M3
 
 | Property (realised partitions) | Range | Consequence for M3 |
 |---|---|---|
 | Training rows | 341 (wdbc) to 100,000 (Santander, capped) | A fixed epoch count would give wdbc 2 updates per epoch and Santander 391. The training budget must be defined in steps (D3). |
 | Predictors | 5 (phoneme) to 500 (madelon) | A 2×128 MLP has 17k to 81k parameters. Checkpoints are small; the cost of perturbation-based attribution grows with d (M5). |
-| Minority share | 1.8% (APSFailure) to 50% | A threshold of 0.5 rarely predicts the minority class on the 5 datasets with a minority share of about 10% or less. Correctness then becomes entangled with class membership (D6). |
+| Minority share | 9.2% (HTRU2) to 50% | A threshold of 0.5 may rarely predict the minority class on the four most imbalanced datasets (HTRU2 9.2%, Santander 10.0%, pc3 10.2%, pc4 12.2%). Correctness then becomes entangled with class membership (D6). |
 | Validation set size | 114 (wdbc; about 43 minority) to 40,000 | Selecting the checkpoint on validation data is noisy for small datasets (D5). |
-| **Extreme standardised values** | max \|z\| of 4.2 × 10¹⁰ (Taiwanese bankruptcy, one validation row), 8,750 (Polish bankruptcy, test), 423 (APSFailure) | **These need a preprocessing decision before training (P0).** |
-| Explanation subsets | 9,049 instances in total | The dominant M5 cost (section D11). |
+| Standardised values | max \|z\| ≤ 68 (spambase, one test cell); all other datasets < 30 | C11 (\|z\| ≤ 100) holds; no preprocessing change (P0 resolved). |
+| Missing values | None in the 19 datasets | Median imputation is never exercised on the benchmark; only the synthetic tests cover it. |
+| Explanation subsets | 7,549 instances in total; every subset has at least 31 minority instances | The dominant M5 cost (section D11). |
 
 ## Summary of decisions for approval
 
 | # | Decision | Recommendation |
 |---|---|---|
-| **P0** | Extreme feature values (prepared stage) | **Winsorise each feature at its training 0.1% / 99.9% quantiles, then standardise.** Applied to all datasets; new prepared-stage version. |
+| P0 | Extreme feature values | **Resolved by the project lead:** Taiwanese bankruptcy, Polish bankruptcy and APSFailure excluded (C11); no winsorisation; preprocessing unchanged |
 | D1 | Architectures and default hyperparameters | Logistic regression + ReLU MLP (2 × 128, no dropout or normalisation, PyTorch default initialisation, float32). ResNet-MLP deferred to E4; no FT-Transformer or trees. |
 | D2 | Output and loss | Single logit, unweighted `BCEWithLogitsLoss` |
 | D3 | Training and optimisation budget | AdamW (learning rate 1e-3, weight decay 1e-4), constant learning rate, batch min(256, n_train), **10,000 steps** for every dataset, no early stopping |
@@ -34,39 +35,23 @@ M3 produces, for every training run, the model states (checkpoints) and the per-
 | D7 | Seeds and reproducibility | Split fixed by the manifest (seed 0); 5 training seeds (pilot: 3); CPU, deterministic, one thread per run, pinned versions |
 | D8 | Hyperparameter policy | No per-dataset tuning; defaults frozen after the pilot; E4 grid pre-registered separately |
 | D9 | Prediction and checkpoint storage | Logits for every instance of every partition at every checkpoint (Parquet); weights in safetensors; per-checkpoint metrics; new `runs` stage |
-| D10 | Compute and pilot validation | Pilot on the three approved pilot datasets, plus an engineering stress probe on 5 benchmark datasets that looks at training and validation quantities only |
+| D10 | Compute and pilot validation | Pilot on the three approved pilot datasets, plus an engineering stress probe on 3 benchmark datasets that looks at training and validation quantities only |
 
 ---
 
-## P0. Extreme feature values (prerequisite, affects the prepared stage)
+## P0. Extreme feature values (resolved)
 
-**Finding.** Median imputation and standardisation (ADR-002/005) fitted on the training partition leave a few extreme values in three datasets:
+Revision 2 reported extreme standardised values in three benchmark-v5 datasets:
+- Taiwanese bankruptcy: maximum |z| 4.2 × 10¹⁰ (one validation row);
+- Polish bankruptcy: 8,747 (test);
+- APSFailure: 423.
 
-| Dataset | Feature | max \|z\| (partition) | Training max \|z\| |
-|---|---|---|---|
-| Taiwanese bankruptcy | Fixed_Assets_to_Assets | 4.2 × 10¹⁰ (validation, 1 row) | 3.8 |
-| Polish bankruptcy | inventory_turnover_ratio, net_profit_to_inventory, sales_growth_ratio, … | 8,750 (test), 3,040 (validation) | ≤ 55 |
-| APSFailure | cs_007; ad_000, cf_000, co_000 (single training outliers) | 423 (test and validation), 214 (training) | 214 |
+It proposed winsorisation. **The project lead decided instead:**
+- to exclude the three datasets under the new criterion C11 (|z| ≤ 100 in every partition under the approved preprocessing; ADR-008, seventh amendment);
+- not to implement winsorisation;
+- to keep the original preprocessing: training-median imputation and standardisation.
 
-The other 19 datasets stay below |z| = 70.
-
-**Why it matters scientifically:**
-- *Predictions.* A ReLU network is piecewise linear: far from the training data, the logit grows linearly with the input. A row at |z| = 10¹⁰ produces a saturated p1 of 0 or 1 whatever the model learned, so its confidence and correctness carry no information about the model state.
-- *Attributions.* Input × Gradient, Integrated Gradients, DeepLIFT and GradientSHAP scale with the input. A single extreme instance in the explanation subset would dominate magnitude-based summaries and create extreme scores that have nothing to do with the performance–agreement relationship.
-- *Training.* Outliers in the training data (APSFailure z = 214, Polish z ≈ 55) inflate the mean and standard deviation used for scaling. They also produce large gradients early in training.
-
-| Option | Effect | Assessment |
-|---|---|---|
-| A. Keep as is | No change | Saturated predictions and attribution outliers on 3 datasets. Not recommended. |
-| **B. Winsorise at training quantiles (0.1% / 99.9%), then standardise** | Bounds every partition. Scaling statistics become robust. Changes about 0.2% of training cells per continuous feature. | Standard, train-only, monotone within the range, and minimal. **Recommended.** |
-| C. Clip validation and test values to the training [min, max] | Fixes only out-of-range validation and test rows | Leaves training outliers and their effect on the scaling statistics in place. Acceptable minimal alternative. |
-| D. Quantile-normal transform | Removes all heavy tails | Changes the geometry of every feature on every dataset, which also changes how attributions read in the original units. Not recommended. |
-
-- **Implications of B:**
-  - It is applied uniformly to all 22 datasets; the thresholds come from the training partition only.
-  - The prepared stage moves to version 3, and its artifacts are rebuilt. The benchmark's datasets, splits and explanation subsets are unchanged, so the freeze is unaffected.
-  - The number of clipped cells per dataset and feature is recorded in the transformer metadata.
-  - Requires an amendment to ADR-002/005.
+The remaining datasets reach at most |z| = 68 (spambase). The evidence is in `docs/datasets/benchmark-v6-numerical-check.csv`.
 
 ## D1. Architectures and default hyperparameters
 
@@ -100,7 +85,7 @@ The other 19 datasets stay below |z| = 70.
 
 - **Recommendation:** single output logit z, p1 = σ(z), unweighted `BCEWithLogitsLoss`.
 - **Alternatives:**
-  - *Class weighting* (`pos_weight`) or *focal loss*. Both distort p1 as an estimate of P(y = 1 | x). The 5 datasets with about 10% minority or less are exactly where weighting would act, and RQ3 relies on probabilities, confidence and p_true.
+  - *Class weighting* (`pos_weight`) or *focal loss*. Both distort p1 as an estimate of P(y = 1 | x). The most imbalanced datasets (HTRU2, Santander, pc3, pc4) are exactly where weighting would act, and RQ3 relies on probabilities, confidence and p_true.
   - *Two-logit softmax.* It is over-parameterised, and "the positive-class logit" (ADR-010) becomes ambiguous.
 - **Implication:** imbalance is not corrected in training; its effects appear in calibration and in the threshold (D6), and are reported. ROC-AUC, the primary metric, does not depend on the threshold.
 
@@ -111,15 +96,15 @@ The other 19 datasets stay below |z| = 70.
   - constant learning rate;
   - batch size min(256, n_train), reshuffled every epoch with a seeded generator; the last partial batch is kept;
   - **budget: 10,000 optimisation steps for every dataset and model;**
-  - no early stopping and no gradient clipping (once P0 is in place).
-- **What a fixed 10,000-step budget means on benchmark-v5:**
+  - no early stopping and no gradient clipping.
+- **What a fixed 10,000-step budget means on benchmark-v6:**
 
   | Dataset | Training rows | Steps per epoch | Epochs at 10,000 steps |
   |---|---|---|---|
   | wdbc | 341 | 2 | 5,000 |
   | qsar-biodeg | 634 | 3 | 3,333 |
+  | HTRU2 | 10,738 | 42 | 238 |
   | MagicTelescope | 11,412 | 45 | 222 |
-  | APSFailure | 45,600 | 179 | 56 |
   | HIGGS | 58,829 | 230 | 43 |
   | Santander | 100,000 | 391 | 26 |
 
@@ -135,7 +120,7 @@ The other 19 datasets stay below |z| = 70.
   - *Fixed epochs.* Small datasets get too few updates (wdbc: 100 epochs = 200 steps) and large ones dominate the cost.
   - *Hybrid budget*, max(10,000 steps, 50 epochs). It guarantees at least 50 passes over the large datasets (Santander 19,550 steps, HIGGS 11,500), but step budgets then differ across datasets, and so do the checkpoint positions.
   - *Budget tuned to convergence per dataset.* This is outcome-dependent. Not recommended.
-- **Recommendation detail:** use the fixed 10,000 steps. The stress probe (D10) checks whether the training loss has levelled off on Santander, HIGGS and APSFailure by step 10,000. If it has not, the hybrid budget comes back to you for approval. The check uses training loss only.
+- **Recommendation detail:** use the fixed 10,000 steps. The stress probe (D10) checks whether the training loss has levelled off on Santander and HIGGS by step 10,000. If it has not, the hybrid budget comes back to you for approval. The check uses training loss only.
 
 ## D4. Checkpoint schedule
 
@@ -159,7 +144,7 @@ The other 19 datasets stay below |z| = 70.
 - **Alternatives:**
   - *Minimum validation log-loss.* Closer to the probabilistic quantities of RQ3, but sensitive to calibration and less aligned with the primary metric.
   - *Final checkpoint (no selection).* No selection noise, but small datasets are heavily overfitted at step 10,000.
-- **Implications for benchmark-v5:**
+- **Implications for benchmark-v6:**
   - Validation sets are small for wdbc (114 rows, about 43 minority), Raisin (180), autoUniv (200), qsar-biodeg (210) and pc3/pc4 (about 300 rows, about 30–36 minority). Selection there is noisy and optimistic on validation data; test estimates stay unbiased.
   - Selection is restricted to the 30-checkpoint grid.
   - E5's matching on validation performance uses the same quantity.
@@ -174,7 +159,7 @@ The other 19 datasets stay below |z| = 70.
   - *Training class prior* (predict positive when p1 > π). This is the balanced decision under calibration; it could be recorded as a further sensitivity at no cost.
   - *F1-optimal* threshold: less interpretable for correctness.
 - **Implications for RQ3:**
-  - On APSFailure (1.8%), Taiwanese (3.2%), Polish (6.9%), HTRU2 (9.2%) and Santander (10%), a 0.5 rule rarely predicts the minority class, so *incorrect* largely means *minority-class instance*. Correctness then confounds class membership.
+  - On HTRU2 (9.2%), Santander (10.0%), pc3 (10.2%) and pc4 (12.2%), a 0.5 rule may rarely predict the minority class, so *incorrect* largely means *minority-class instance*. Correctness then confounds class membership.
   - Confidence and p_true are threshold-free.
   - Recommendation for M4/RQ3 (to be approved then): treat p1, confidence and p_true as the primary local quantities, and report correctness under both thresholds, stratified by class.
 
@@ -189,7 +174,7 @@ The other 19 datasets stay below |z| = 70.
 | Platform | Bitwise-identical results on the same platform and library versions, verified by a test. Across platforms (Apple M5 laptop vs x86 HPC), equal only within floating-point tolerance. | Run the full benchmark on one platform and record it in every run. Cross-platform agreement is checked to a tolerance on the pilot. |
 | Versions | PyTorch (CPU) and safetensors pinned in `uv.lock` (new dependencies) | – |
 
-**Implication:** seeds give the within-configuration variability needed to separate seed effects from architecture effects (RQ1, E4). Runs within a dataset are not independent replications, so analyses must model the nesting seed ⊂ dataset ⊂ family unit (18 units).
+**Implication:** seeds give the within-configuration variability needed to separate seed effects from architecture effects (RQ1, E4). Runs within a dataset are not independent replications, so analyses must model the nesting seed ⊂ dataset ⊂ family unit (15 units).
 
 ## D8. Hyperparameter policy
 
@@ -205,7 +190,7 @@ A new **`runs` stage** (implementation version 1, ADR-009). Its parents are the 
 
 | Content | Format | Notes |
 |---|---|---|
-| Checkpoint weights | safetensors, one file per step (weights only, float32) | MLP: up to 0.32 MB per checkpoint; ≈ 70 MB per seed for all 22 datasets |
+| Checkpoint weights | safetensors, one file per step (weights only, float32) | MLP: up to 0.32 MB per checkpoint; ≈ 56 MB per seed for all 19 datasets |
 | Prediction records | One Parquet file per run: `instance_id`, `partition`, `step`, `logit` (float32) | Labels and explanation-subset membership are joined from the existing split and eval-set artifacts, not duplicated |
 | Per-checkpoint metrics | JSON or Parquet | Training and validation loss, ROC-AUC, the validation balanced-accuracy threshold and wall time |
 | Run metadata | JSON | Architecture specification, parameter count, initialisation, optimiser and hyperparameters, batch size, budget, seeds, checkpoint steps, platform, library versions |
@@ -215,9 +200,9 @@ A new **`runs` stage** (implementation version 1, ADR-009). Its parents are the 
 - separately stored probabilities could disagree with the logits.
 
 **Volume:**
-- every partition at every checkpoint: 455,168 rows × 30 ≈ 13.7M rows per (model, seed) across the benchmark, about 190 MB uncompressed;
-- total for 2 models × 5 seeds: about 1.9 GB uncompressed (less in Parquet);
-- checkpoints for the same runs: about 0.4 GB.
+- every partition at every checkpoint: 366,439 rows × 30 ≈ 11.0M rows per (model, seed) across the benchmark, about 155 MB uncompressed;
+- total for 2 models × 5 seeds: about 1.5 GB uncompressed (less in Parquet);
+- checkpoints for the same runs: about 0.3 GB.
 
 **Alternatives:**
 - *Validation and test predictions only, with training metrics aggregated.* 60% less storage, but per-instance memorisation analyses would no longer be possible without recomputation.
@@ -233,10 +218,10 @@ Recommendation: store all partitions.
 |---|---|
 | Training, one run (10,000 steps, ≤ 81k parameters, batch 256, one CPU thread) | Seconds to about a minute; per-step overhead dominates |
 | Checkpoint evaluation (30 × all partitions; largest 180,000 rows) | Negligible next to training |
-| Primary benchmark: 22 datasets × 2 models × 5 seeds = 220 runs | A few CPU-hours |
-| E4 grid (12 configurations × 5 seeds × 22) | About 1,320 runs, tens of CPU-hours |
-| Storage (D9) | About 2–3 GB |
-| **M5 (the real cost driver)** | 9,049 explanation instances × 30 checkpoints × 10 runs ≈ 2.7M explanations per method. At 0.1–1 s per explanation (KernelSHAP, LIME; Occlusion at d = 500), that is about 75–750 CPU-hours *per method*. Hence the checkpoint subset question in D4. Gradient methods are orders of magnitude cheaper. |
+| Primary benchmark: 19 datasets × 2 models × 5 seeds = 190 runs | A few CPU-hours |
+| E4 grid (12 configurations × 5 seeds × 19) | About 1,140 runs, tens of CPU-hours |
+| Storage (D9) | About 2 GB |
+| **M5 (the real cost driver)** | 7,549 explanation instances × 30 checkpoints × 10 runs ≈ 2.3M explanations per method. At 0.1–1 s per explanation (KernelSHAP, LIME; Occlusion at d = 500), that is about 63–630 CPU-hours *per method*. Hence the checkpoint subset question in D4. Gradient methods are orders of magnitude cheaper. |
 
 **Pilot validation (after approval):**
 - **Pilot runs:**
@@ -250,7 +235,7 @@ Recommendation: store all partitions.
   - no test data enters selection, thresholds or defaults;
   - the run ID changes with every configuration field;
   - integrity checks and resumption of the `runs` stage.
-- **Engineering stress probe** (1 seed, MLP and logistic regression) on Santander (largest), HIGGS, APSFailure (imbalance, outliers), madelon (d = 500) and Taiwanese bankruptcy (outliers). It measures runtime, memory, storage, finite losses and whether the training loss levels off.
+- **Engineering stress probe** (1 seed, MLP and logistic regression) on Santander (largest n, d = 200), HIGGS (second largest) and madelon (d = 500). It measures runtime, memory, storage, finite losses and whether the training loss levels off.
   - Only training and validation quantities are inspected; test metrics are not.
   - The benchmark is frozen, so the probe cannot influence dataset selection.
 - **Report:**
@@ -261,17 +246,26 @@ Recommendation: store all partitions.
 
 ## Questions for approval
 
-1. **P0:** winsorise at training 0.1% / 99.9% quantiles before standardisation (prepared stage version 3; ADR-002/005 amendment)?
-2. **D1:** logistic regression + MLP (2 × 128, ReLU, no dropout or normalisation, default initialisation, float32); ResNet-MLP deferred to E4; logistic regression analysed as a separate reference?
-3. **D2:** single logit with unweighted BCE?
-4. **D3:** AdamW (1e-3, 1e-4), constant learning rate, batch min(256, n), fixed 10,000 steps, with the hybrid budget as fallback if the stress probe shows unconverged training loss?
-5. **D4:** 30 checkpoints (step 0 + 29 log-spaced); the attribution checkpoint subset decided in M5?
-6. **D5:** selection by validation ROC-AUC (ties: earlier step), validation log-loss recorded?
-7. **D6:** threshold 0.5 primary; validation balanced-accuracy threshold as a pre-registered sensitivity (and the class prior as a further one)?
-8. **D7:** fixed split; 5 training seeds (3 in the pilot); deterministic single-threaded CPU; one platform for the benchmark?
-9. **D8:** no per-dataset tuning; defaults frozen after the pilot; E4 grid approved separately?
-10. **D9:** logits for every partition at every checkpoint, safetensors checkpoints, new `runs` stage?
-11. **D10:** pilot on the three pilot datasets plus the five-dataset engineering stress probe?
+1. **D1:** logistic regression + MLP (2 × 128, ReLU, no dropout or normalisation, default initialisation, float32); ResNet-MLP deferred to E4; logistic regression analysed as a separate reference?
+2. **D2:** single logit with unweighted BCE?
+3. **D3:** AdamW (1e-3, 1e-4), constant learning rate, batch min(256, n), fixed 10,000 steps, with the hybrid budget as fallback if the stress probe shows unconverged training loss?
+4. **D4:** 30 checkpoints (step 0 + 29 log-spaced); the attribution checkpoint subset decided in M5?
+5. **D5:** selection by validation ROC-AUC (ties: earlier step), validation log-loss recorded?
+6. **D6:** threshold 0.5 primary; validation balanced-accuracy threshold as a pre-registered sensitivity (and the class prior as a further one)?
+7. **D7:** fixed split; 5 training seeds (3 in the pilot); deterministic single-threaded CPU; one platform for the benchmark?
+8. **D8:** no per-dataset tuning; defaults frozen after the pilot; E4 grid approved separately?
+9. **D9:** logits for every partition at every checkpoint, safetensors checkpoints, new `runs` stage?
+10. **D10:** pilot on the three pilot datasets plus the three-dataset engineering stress probe?
+
+## Changes from revision 2
+
+- **P0 resolved by the project lead:** three datasets excluded (C11), no winsorisation, original preprocessing kept.
+- All figures updated for benchmark-v6 (19 datasets):
+  - minority shares from 9.2%, with the four most imbalanced datasets named;
+  - 7,549 explanation instances and 190 primary runs;
+  - storage and cost estimates;
+  - the stress probe reduced to Santander, HIGGS and madelon.
+- New observation: no benchmark-v6 dataset has missing values, so median imputation is never exercised on the benchmark.
 
 ## Changes from revision 1
 
