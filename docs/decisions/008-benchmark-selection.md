@@ -42,3 +42,39 @@
 ## Consequences
 - The benchmark is small: 11 datasets, of which 2 belong to one family. Claims about generalisability (RQ1) must be scoped accordingly. Expanding the candidate pool is an open question.
 - Experiments read the manifest, not discovery output, so the benchmark is fixed even if OpenML collections change. Changing it requires a new manifest id and approval.
+
+## Amendment (2026-12-17, project-lead decisions after benchmark-v1)
+
+**benchmark-v1 is provisional.** The candidate pool is expanded to all active OpenML datasets with a binary default target (`openml_query`: `number_classes=2`, `status=active`). The approved criteria are applied unchanged, never relaxed to increase the count. The funnel, exclusion reasons, provenance and family identifiers are preserved, and selection never uses model performance or attribution agreement.
+
+**Provenance evidence.** Exclusions for artificial balancing, upstream binarisation, upstream categorical encoding or derivation must cite documentation (dataset descriptions, source papers, data dictionaries) or record a documented unresolved ambiguity (e.g. a concealed source, a label encoding that could not be inverted). Class proportions or binary-predictor patterns alone are never the basis for exclusion; at most they are supporting observations. Accordingly:
+- The Grinsztajn exclusions cite the documented preprocessing (Grinsztajn et al., 2022, sec. 3.2: binarisation, class balancing, removal of rows with missing data, of categorical features and of low-cardinality numerical features, truncation).
+- ada is excluded for its documented concealed provenance.
+
+**Automatic documented exclusions (tier 2):**
+- OpenML binarisation notes (C1);
+- documented subsamples of other datasets (C9);
+- OpenML BNG generated datasets (C9);
+- descriptions too short to establish provenance (C9; fewer than 100 characters after removing markup and links).
+
+**Flag-level decisions.** A single documented decision may apply to all datasets carrying a review flag, such as the Grinsztajn transformation flag. Individual decisions take precedence.
+
+**Duplicate handling (thresholds approved provisionally):**
+- *Duplicate rate* = share of rows whose feature vector **and** label equal those of an earlier row.
+- *Conflicting rate* = share of rows whose feature vector also occurs with a different label.
+- **Exclusion:** a dataset is excluded when the duplicate rate exceeds 10% or the conflicting rate exceeds 1%. Rationale:
+  - heavy duplication makes instance-level observations far from independent and inflates evaluation through leakage;
+  - conflicting labels on identical inputs make correctness ill-defined for those inputs and indicate label or recording problems (e.g. the NASA defect data, Shepperd et al., 2013).
+- **Splitting (implemented, splits stage v3):** identical feature vectors, including those with conflicting labels, always fall in the same partition. Partitions are built from 10 approximately stratified group folds (scikit-learn `StratifiedGroupKFold`) allocated 6/2/2. Automated unit, property-based and pipeline tests verify that no feature vector occurs in two partitions.
+
+**Explanation subsets:**
+- The primary protocol remains the proportional subset of at most 500 instances.
+- Imbalanced datasets are retained, with insufficient subgroup sizes flagged.
+- Larger nested subsets remain available for supplementary analyses.
+- Subgroup sufficiency for correct and incorrect predictions, and for class membership, is assessed in M4.
+
+**Dataset-specific decisions:**
+- HIGGS: the positive class is signal ("1") (approved).
+- HIGGS: the truncated record is **removed** (dataset rule `exclude_instances`, datasets stage v4). Verified recovery from the UCI file was possible but not used, which keeps the dataset a subset of its OpenML source.
+- wilt: **excluded** (C10). Train and test samples drawn with different sampling designs were merged, and all segments come from one image (spatial dependence). Principle: a merged predefined split is acceptable only when both parts follow the same sampling design.
+- Pilot: MagicTelescope, spambase and qsar-biodeg (approved).

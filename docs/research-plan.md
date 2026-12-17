@@ -63,7 +63,7 @@ Phase 1 builds and validates the framework and ends with a small reproducible pi
 | M1 | Configuration, hashing/IDs, seeding, artifact store | Done |
 | M2 | Data layer: discovery and inventory, typing, eligibility, dedup, dataset rules, label mapping, splits, nested explanation subsets, preprocessing | Done; inventory and criteria under review ([datasets/inventory-review.md](datasets/inventory-review.md)) |
 | M3 | Models (architectures designed for attribution-method compatibility, ADR-010), training, checkpoint schedule (including step 0), prediction records (instance ID, true label, logit, p1, threshold, predicted label) | Next (decisions pending approval) |
-| M4 | Global evaluation (ROC-AUC primary; log-loss, Brier, ECE kept for later) on the full test set and the explanation subset; instance-level derived quantities (confidence, p_true, correctness) | Planned |
+| M4 | Global evaluation (ROC-AUC primary; log-loss, Brier, ECE kept for later) on the full test set and the explanation subset; instance-level derived quantities (confidence, p_true, correctness); subgroup-sufficiency assessment for correct/incorrect predictions and for class membership | Planned |
 | M5 | Unified attribution interface with library adapters (ADR-010): Captum (Saliency, Input × Gradient, Integrated Gradients, SmoothGrad, GradientSHAP, DeepLIFT, Guided Backpropagation, Occlusion), `lime` (LIME), `shap` (KernelSHAP); pinned versions; full signed attribution vectors stored per run; primary target the positive-class logit, probability-based attribution as a sensitivity analysis | Planned (method configuration pending approval) |
 | M6 | Agreement metrics (FA, RA, SA, SRA, rank and vector metrics) and the per-instance pairwise engine | Planned |
 | M7 | Stage runner, resumability, Slurm executor stub | Planned |
@@ -84,4 +84,6 @@ Scope effects on the plan: no faithfulness stage and no meta-feature module. M5 
 
 **Already decided:** primary attribution target is the positive-class logit, with probability-based attribution as a sensitivity analysis (ADR-010); provisional training cap of 100,000 rows (ADR-008); no dedicated model-complexity analysis, only basic architecture and training metadata (ADR-006).
 
-**Benchmark:** criteria C1–C10 approved (ADR-008); the final benchmark is listed in `configs/benchmark/benchmark-v1.yaml` and documented in [datasets/benchmark-v1.md](datasets/benchmark-v1.md).
+**Benchmark:** criteria C1–C10 approved (ADR-008). benchmark-v1 (`configs/benchmark/benchmark-v1.yaml`, [datasets/benchmark-v1.md](datasets/benchmark-v1.md)) is **provisional**; the candidate pool is being expanded to all active binary OpenML datasets, and a successor manifest will be proposed for approval.
+
+**M3 proposal:** [proposals/m3-models-and-training.md](proposals/m3-models-and-training.md) (awaiting approval; not implemented).
