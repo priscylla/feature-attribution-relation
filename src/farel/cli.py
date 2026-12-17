@@ -4,6 +4,7 @@
     farel data inventory  --config configs/datasets/discovery.yaml [--tier3] [--only KEY ...]
     farel data external   --inventory DIR --out DIR
     farel data manifest   --inventory DIR --out FILE --id ID [--external CSV] [--final]
+    farel data snapshot   --inventory DIR [--external CSV] --prefix PATH [--manifest FILE]
     farel data verify     --manifest FILE [--out CSV]
     farel store verify    [--store artifacts] [--stage STAGE ...]
 """
@@ -164,6 +165,53 @@ def _cmd_data_external(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_data_snapshot(args: argparse.Namespace) -> int:
+    import pandas as pd
+
+    from farel.data.external_screening import write_screening_snapshot
+    from farel.data.manifest import BenchmarkManifest
+    from farel.storage import read_json
+
+    inv_dir = Path(args.inventory)
+    prefix = Path(args.prefix)
+    provenance: dict = {"openml_screening": read_json(inv_dir / "provenance.json")}
+    external = Path(args.external) if args.external else None
+    if external is not None:
+        provenance["external_screening"] = read_json(external.parent / "external_provenance.json")
+        cats = {name: pd.read_csv(external.parent / f"{name}.csv")
+                for name in ("uci_catalogue", "pmlb_catalogue")
+                if (external.parent / f"{name}.csv").exists()}
+        if "uci_catalogue" in cats:
+            uci = cats["uci_catalogue"]
+            provenance["uci_catalogue"] = {
+                "list_api": "https://archive.ics.uci.edu/api/datasets/list?filter=python",
+                "n_datasets": len(uci),
+                "pages_inaccessible": [str(s) for s in uci.loc[uci.page_error.fillna(False)
+                                                                .astype(bool), "source_id"]],
+                "pages_retrieved_utc": str(uci["retrieved_utc"].iloc[0]),
+            }
+        if "pmlb_catalogue" in cats:
+            provenance["pmlb_catalogue"] = {
+                "commit": provenance["external_screening"].get("pmlb_commit"),
+                "n_binary_datasets": len(cats["pmlb_catalogue"]),
+            }
+    manifest = BenchmarkManifest.from_yaml(args.manifest) if args.manifest else None
+    names = [f"{prefix.name}-screening-openml.csv"]
+    if external is not None:
+        names.append(f"{prefix.name}-screening-external.csv")
+    names.append(f"{prefix.name}-related-pairs.csv")
+    provenance["snapshot"] = {
+        "files": names,
+        "manifest": (f"{args.manifest} (status {manifest.status})" if manifest else None),
+        "command": "farel data snapshot",
+    }
+    if args.note:
+        provenance["snapshot"]["working_tree_note"] = args.note
+    for p in write_screening_snapshot(inv_dir, external, prefix, provenance):
+        print(f"wrote {p}")
+    return 0
+
+
 def _cmd_data_verify(args: argparse.Namespace) -> int:
     from farel.data.external_screening import verify_benchmark
     from farel.data.feature_types import FeatureOverrides
@@ -256,6 +304,14 @@ def main(argv: list[str] | None = None) -> int:
     ext.add_argument("--rules", default=str(DEFAULT_RULES))
     ext.add_argument("--review", default=str(DEFAULT_REVIEW))
     ext.set_defaults(func=_cmd_data_external)
+
+    snap = data.add_parser("snapshot", help="write the committed screening snapshot of a run")
+    snap.add_argument("--inventory", required=True, help="OpenML inventory (tier 3)")
+    snap.add_argument("--external", default=None, help="external screening CSV")
+    snap.add_argument("--prefix", required=True, help="e.g. docs/datasets/benchmark-v5")
+    snap.add_argument("--manifest", default=None, help="manifest built from this run")
+    snap.add_argument("--note", default=None, help="note on the working tree during the run")
+    snap.set_defaults(func=_cmd_data_snapshot)
 
     ver = data.add_parser("verify", help="build a manifest's datasets and check every artifact")
     ver.add_argument("--manifest", required=True)

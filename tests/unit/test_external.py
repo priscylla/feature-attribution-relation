@@ -164,3 +164,32 @@ def test_catalogue_snapshots_are_reused(tmp_path):
     assert list(cat.source) == ["uci", "pmlb"]
     assert cat.n_instances.iloc[1] is None  # missing values become None for screening
     assert not (tmp_path / "no-cache").exists()
+
+
+def test_screening_snapshot_columns_and_order(tmp_path):
+    from farel.data.external_screening import (
+        SNAPSHOT_EXTERNAL_COLUMNS,
+        SNAPSHOT_OPENML_COLUMNS,
+        write_screening_snapshot,
+    )
+
+    inv = tmp_path / "inv"
+    inv.mkdir()
+    pd.DataFrame({"dataset_key": ["openml-2", "openml-1"], "eligibility": ["eligible", "excluded"],
+                  "not_in_snapshot": [1, 2]}).to_csv(inv / "inventory.csv", index=False)
+    pd.DataFrame({"key_a": ["b", "a"], "key_b": ["c", "d"], "reasons": ["x", "y"]}).to_csv(
+        inv / "related_pairs.csv", index=False)
+    ext = tmp_path / "ext.csv"
+    pd.DataFrame({"external_key": ["uci-9", "pmlb-a"], "eligibility": ["excluded", "excluded"]}
+                 ).to_csv(ext, index=False)
+    files = write_screening_snapshot(inv, ext, tmp_path / "out" / "bm", {"k": 1})
+    assert [f.name for f in files] == ["bm-screening-openml.csv", "bm-related-pairs.csv",
+                                       "bm-screening-external.csv", "bm-screening.provenance.json"]
+    openml = pd.read_csv(files[0])
+    assert tuple(openml.columns) == SNAPSHOT_OPENML_COLUMNS
+    assert list(openml.dataset_key) == ["openml-2", "openml-1"]  # inventory order kept
+    assert list(pd.read_csv(files[1]).key_a) == ["a", "b"]
+    external = pd.read_csv(files[2])
+    assert tuple(external.columns) == SNAPSHOT_EXTERNAL_COLUMNS
+    assert list(external.external_key) == ["pmlb-a", "uci-9"]
+    assert json.loads(files[3].read_text()) == {"k": 1}

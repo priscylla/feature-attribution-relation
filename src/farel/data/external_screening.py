@@ -181,3 +181,53 @@ def verify_benchmark(manifest, store, cache: Path, overrides, rules) -> pd.DataF
             "integrity_problems": "; ".join(problems),
         })
     return pd.DataFrame(rows)
+
+
+# --------------------------------------------------------------------------- committed snapshots
+
+SNAPSHOT_OPENML_COLUMNS = (
+    'data_id', 'dataset_key', 'name', 'version', 'openml_status', 'md5_checksum',
+    'upload_date', 'target', 'sources', 'source_labels', 'n_source_collections', 'task_ids',
+    'task_statuses', 'n_instances', 'n_classes', 'target_n_classes', 'minority_size',
+    'majority_size', 'minority_fraction', 'minority_count', 'n_predictors',
+    'n_numeric_predictors', 'n_nominal_predictors', 'n_unsupported_predictors',
+    'n_binary_features', 'predictor_missing_rate', 'missing_rate_effective',
+    'positive_label', 'positive_rule', 'q_duplicate_rate', 'q_conflicting_rate',
+    'q_target_runs_z', 'q_feature_acf1_median', 'q_nonfinite_values',
+    'q_sentinel_code_cells', 'eligibility', 'excluded_at_tier', 'reasons', 'review_notes',
+    'review_decision', 'dataset_rule', 'family_id', 'duplicate_group', 'checks_completed',
+)
+
+SNAPSHOT_EXTERNAL_COLUMNS = (
+    'external_key', 'source', 'source_id', 'name', 'n_instances', 'n_features',
+    'minority_count', 'missing_rate_effective', 'target', 'positive_label', 'positive_rule',
+    'eligibility', 'excluded_at_tier', 'reasons', 'review_notes', 'review_decision',
+    'family_id', 'openml_name_matches', 'openml_content_matches', 'content_fingerprint',
+    'q_duplicate_rate', 'q_conflicting_rate', 'q_target_runs_z', 'q_feature_acf1_median',
+    'provenance_url', 'data_url',
+)
+
+
+def write_screening_snapshot(inventory_dir: Path, external_csv: Path | None, prefix: Path,
+                             provenance: dict | None = None) -> list[Path]:
+    """Committed screening snapshot of a run (format of the benchmark-v4/v5 snapshots).
+
+    Writes ``<prefix>-screening-openml.csv`` (one row per OpenML candidate),
+    ``<prefix>-screening-external.csv`` (UCI/PMLB, sorted by key),
+    ``<prefix>-related-pairs.csv`` (sorted) and, if given,
+    ``<prefix>-screening.provenance.json``.
+    """
+    prefix.parent.mkdir(parents=True, exist_ok=True)
+    out = [Path(f"{prefix}-screening-openml.csv"), Path(f"{prefix}-related-pairs.csv")]
+    pd.read_csv(inventory_dir / "inventory.csv").reindex(
+        columns=list(SNAPSHOT_OPENML_COLUMNS)).to_csv(out[0], index=False)
+    pd.read_csv(inventory_dir / "related_pairs.csv").sort_values(["key_a", "key_b"]).to_csv(
+        out[1], index=False)
+    if external_csv is not None:
+        out.append(Path(f"{prefix}-screening-external.csv"))
+        pd.read_csv(external_csv).reindex(columns=list(SNAPSHOT_EXTERNAL_COLUMNS)).sort_values(
+            "external_key", kind="stable").to_csv(out[-1], index=False)
+    if provenance is not None:
+        out.append(Path(f"{prefix}-screening.provenance.json"))
+        out[-1].write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n")
+    return out
