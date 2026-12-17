@@ -1,6 +1,6 @@
 # Benchmark v6: final benchmark (2026-12-17)
 
-**Status: final and frozen.** The project lead decided this benchmark on 2026-12-17 (manifest status `final`). It supersedes benchmark-v1 to v5; the selection history is in section 7.
+**Status: final and frozen; approved by the project lead (M2 complete).** The project lead decided this benchmark on 2026-12-17 (manifest status `final`). It supersedes benchmark-v1 to v5; the selection history is in section 7.
 - **Scope:** numeric-only, natively binary tabular classification datasets from OpenML and UCI. PMLB was screened, but none of its datasets is eligible.
 - **Criteria:** C1–C10 of [ADR-008](../decisions/008-benchmark-selection.md), with C5 = n ≥ 500 and size-banded C6, plus **C11**: numerical range under the approved preprocessing (seventh amendment). They are frozen together with this manifest; a test pins the manifest's SHA-256 and the criteria.
 - **Preprocessing (unchanged, ADR-002/005):** training-derived median imputation and standardisation. Winsorisation was considered (M3 proposal revision 2, P0) and **not adopted**.
@@ -76,6 +76,8 @@
 
 **Threshold.** The value 100 was set after the project lead's decision and after the values were inspected. Any threshold from 68 to 422 gives the same result; the full sensitivity table is in ADR-008, seventh amendment.
 
+**Timing.** C11 was established after inspecting feature distributions, but **before any model performance or attribution agreement was observed**: no model had been trained when it was set.
+
 ## 3. Benchmark characteristics
 
 | Property | Minimum | Median | Maximum |
@@ -136,7 +138,7 @@ HIGGS: the source has 98,050 rows; one truncated record is removed by a dataset 
 ## 6. Limitations
 
 1. **Small benchmark:** 19 datasets and 15 independent units, of which 8 are empirical. RQ1 claims must be scoped to numeric binary tabular data, and results reported by origin and by family-clustered units.
-2. **C11 narrows the scope.** The three excluded datasets were the most imbalanced and most heavy-tailed empirical datasets (financial and industrial records). Results cannot be extended to heavy-tailed data or to strong class imbalance; the minimum minority share is now 9.2%.
+2. **C11 narrows the scope.** The three excluded datasets were the most imbalanced and most heavy-tailed empirical datasets (financial and industrial records). C11 is a data-dependent filter set after inspecting feature distributions (though before any model performance or attribution agreement was observed). Findings are therefore conditional on it: they cannot be extended to heavy-tailed data or to strong class imbalance, and the minimum minority share is now 9.2%. Publications must state this restriction.
 3. **C11's threshold was set after inspection** (see section 2). It is a fixed absolute bound on |z|. For a training partition of size n, the largest attainable |z| grows roughly like √n, so the criterion is stricter in relative terms for small datasets.
 4. **No missing values remain**, so the benchmark does not exercise the missing-value protocol.
 5. **Labels defined by the creators from a continuous quantity:** electrical-grid stability ("stable" when the continuous stability value is negative; `stab` is not a predictor).

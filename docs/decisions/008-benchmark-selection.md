@@ -226,3 +226,7 @@ A threshold of 100 is a round value inside the stable interval. Spambase (67.8) 
 - simulated: 3 datasets = 3 units.
 
 benchmark-v5 is marked `superseded`. The freeze of the sixth amendment now applies to benchmark-v6 and to the criteria including C11. See [benchmark-v6.md](../datasets/benchmark-v6.md).
+
+**Addendum (approval of benchmark-v6, 2026-12-17): timing of C11 and generalisability.**
+- *Timing.* C11 and its threshold were established **after inspecting feature distributions** (the standardised values found in the M3 proposal review) but **before observing any model performance or attribution agreement**. No model had been trained and no attribution computed when the criterion was set, so neither could influence it.
+- *Generalisability.* C11 is a data-dependent filter applied after inspection. Findings hold for numeric binary tabular datasets that satisfy C1–C11, i.e. without extreme values relative to the training distribution under the approved preprocessing. They cannot be generalised to heavy-tailed or strongly imbalanced data such as the excluded financial and industrial records, and publications must state this restriction.
