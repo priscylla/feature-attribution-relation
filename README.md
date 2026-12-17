@@ -1,6 +1,6 @@
 # feature-attribution-relation
 
-Framework for studying whether, when and why better-performing models show greater agreement among feature-attribution methods. It covers tabular binary classification, at the model level (global) and the instance level (local).
+Framework for studying whether, when and why better-performing models show greater agreement among feature-attribution methods. It covers tabular binary classification, at the model level (global) and the instance level (local). Scope: RQ1–RQ3 (see ADR-006).
 
 Status: **Phase 1, milestones M0–M2** (infrastructure, configuration and storage, data layer). Models, attributions and agreement metrics come in M3–M6.
 
@@ -17,7 +17,7 @@ uv run pytest -m network     # tests that download from OpenML
 
 ```bash
 # Build cached datasets, splits, preprocessed matrices and explanation subsets
-uv run farel data build --config configs/pilot/data.yaml
+uv run farel data build --config configs/smoke/data.yaml
 
 # Candidate dataset inventory (metadata tiers 1-2); add --tier3 to download data
 uv run farel data inventory --config configs/datasets/discovery.yaml
@@ -34,7 +34,7 @@ src/farel/
   storage/       artifact store (atomic writes, markers), parquet/json IO
   data/          sources (OpenML, synthetic), feature typing, eligibility, discovery,
                  dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
-configs/         datasets/ (discovery pool, TabZilla list, feature overrides), pilot/
+configs/         datasets/ (discovery pool, TabZilla list, feature overrides, dataset rules), smoke/
 docs/decisions/  decision log (ADRs)
 tests/           unit/, property/, integration/
 ```

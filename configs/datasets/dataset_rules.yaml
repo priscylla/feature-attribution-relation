@@ -1,0 +1,27 @@
+# Versioned dataset-specific rules (ADR-007).
+# - positive_class: documented positive-class convention (with its source).
+# - missing_value_sentinels: ONLY values that reliable source documentation
+#   identifies as missing; replaced by NaN before typing; imputation is fitted
+#   on the training partition only. Never inferred automatically.
+# - unresolved_conventions: suspected, undocumented conventions -> exclude.
+# Increment rules_version on every change. A dataset's own entry is part of its
+# artifact identity.
+rules_version: 1
+rules:
+  - dataset_key: openml-37   # diabetes (Pima Indians Diabetes Database)
+    positive_class:
+      label: tested_positive
+      source: >-
+        OpenML dataset 37 description, section 9 (Class Distribution):
+        "class value 1 is interpreted as 'tested positive for diabetes'".
+    unresolved_conventions:
+      - description: >-
+          Physiologically implausible zero values that may encode missing
+          measurements: plas (5 zeros), pres (35), skin (227), insu (374),
+          mass (11) out of 768 instances.
+        evidence: >-
+          The source documentation (OpenML dataset 37 description, section 8)
+          states "Missing Attribute Values: None", so no documented sentinel
+          exists. Treating zeros as missing would be an undocumented
+          assumption; treating them as measurements is implausible.
+        action: exclude

@@ -71,6 +71,7 @@ class TabularDataset:
     features: list[FeatureInfo]
     target_info: dict[str, Any]
     provenance: dict[str, Any] = field(default_factory=dict)
+    y_raw: np.ndarray | None = None  # original class labels (strings), aligned with y
 
     def __post_init__(self) -> None:
         n = len(self.X)

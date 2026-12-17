@@ -151,3 +151,92 @@ def test_ineligible_dataset_is_rejected_and_not_cached(tmp_path: Path, monkeypat
     ds_id = materialize_dataset(OpenMLDatasetSpec(data_id=5), store, tmp_path, overrides=ov)
     feats = {f.name: f for f in load_dataset(store, ds_id).features}
     assert feats["level"].override_reason == "ordinal level"
+
+
+# --------------------------------------------------------------------------- rules & labels
+
+
+def _rules(*rules):
+    from farel.data.rules import DatasetRules
+
+    return DatasetRules(rules_version=1, rules=tuple(rules))
+
+
+def test_unresolved_convention_excludes_before_loading(tmp_path: Path, fake_openml):
+    from farel.data.rules import UNRESOLVED_REASON, DatasetRules
+
+    repo_rules = DatasetRules.from_yaml(
+        Path(__file__).resolve().parents[2] / "configs" / "datasets" / "dataset_rules.yaml")
+    store = ArtifactStore(tmp_path / "a")
+    with pytest.raises(DatasetNotEligibleError, match=UNRESOLVED_REASON):
+        materialize_dataset(OpenMLDatasetSpec(data_id=37), store, tmp_path, rules=repo_rules)
+    assert fake_openml == []  # nothing downloaded
+    assert store.list_ids(STAGE_DATASETS) == []
+
+
+def test_sentinels_documented_positive_and_identity(tmp_path: Path, fake_openml):
+    from farel.data.rules import DatasetRule, PositiveClassRule, SentinelRule
+
+    store = ArtifactStore(tmp_path / "a")
+    spec = OpenMLDatasetSpec(data_id=999)
+    plain = materialize_dataset(spec, store, tmp_path)
+    rule = DatasetRule(
+        dataset_key="openml-999",
+        positive_class=PositiveClassRule(label="no", source="codebook §2"),
+        missing_value_sentinels=(SentinelRule(features=("flag",), values=(0.0,),
+                                              source="codebook §4"),),
+    )
+    ruled = materialize_dataset(spec, store, tmp_path, rules=_rules(rule))
+    assert ruled != plain  # the rule is part of the dataset identity
+    # an unrelated rule (and a version bump) leaves the identity unchanged
+    other = DatasetRule(dataset_key="openml-1", positive_class=PositiveClassRule(
+        label="a", source="doc"))
+    assert materialize_dataset(spec, store, tmp_path, rules=_rules(other)) == plain
+
+    ds_plain, ds_ruled = load_dataset(store, plain), load_dataset(store, ruled)
+    assert ds_ruled.target_info["rule"] == "documented"
+    assert ds_ruled.target_info["source"] == "codebook §2"
+    np.testing.assert_array_equal(ds_ruled.y, 1 - ds_plain.y)
+    assert ds_ruled.X["flag"].isna().sum() == (ds_plain.X["flag"] == 0).sum()
+    meta = store.marker(STAGE_DATASETS, ruled)
+    assert meta["summary"]["label_mapping_hash"] == ds_ruled.target_info["mapping_hash"]
+
+
+def test_label_mapping_fixed_and_raw_labels_preserved(tmp_path: Path, fake_openml):
+    store = ArtifactStore(tmp_path / "a")
+    manifest = build_data(_config(), store, tmp_path / "cache")
+    fake = manifest[manifest.dataset_key == "openml-999"]
+    ds = load_dataset(store, fake.dataset_id.iloc[0])
+    # raw labels preserved and consistent with the mapping
+    mapping = ds.target_info["mapping"]
+    np.testing.assert_array_equal(np.array([mapping[v] for v in ds.y_raw]), ds.y)
+    assert set(ds.y_raw) == {"yes", "no"}
+    # every split seed and downstream stage carries the same mapping and labels
+    hashes = set()
+    for row in fake.itertuples():
+        hashes.add(store.marker(STAGE_SPLITS, row.split_id)["summary"]["label_mapping_hash"])
+        hashes.add(store.marker(STAGE_PREPARED, row.prepared_id)["summary"]["label_mapping_hash"])
+        hashes.add(store.marker(STAGE_EVAL, row.eval_set_id)["summary"]["label_mapping_hash"])
+        prepared = load_prepared(store, row.prepared_id)
+        y_by_id = dict(zip(ds.instance_id, ds.y, strict=True))
+        np.testing.assert_array_equal(prepared.y, [y_by_id[i] for i in prepared.instance_id])
+    assert hashes == {ds.target_info["mapping_hash"]}
+
+
+def test_nested_eval_subsets_via_loader(tmp_path: Path, fake_openml):
+    store = ArtifactStore(tmp_path / "a")
+    big = DataBuildConfig(datasets=(SyntheticDatasetSpec(
+        n_samples=6000, n_features=5, n_informative=3, seed=2),),
+        eval_subset=EvalSubsetConfig(max_size=500))
+    row = build_data(big, store, tmp_path).iloc[0]
+    full = load_eval_set(store, row.eval_set_id)
+    assert len(full) == 500
+    small = load_eval_set(store, row.eval_set_id, size=100)
+    mid = load_eval_set(store, row.eval_set_id, size=250)
+    assert set(small) <= set(mid) <= set(full)
+    with pytest.raises(ValueError):
+        load_eval_set(store, row.eval_set_id, size=501)
+    # a separately configured N=250 eval set equals the 250-prefix of the N=500 order
+    other = DataBuildConfig(datasets=big.datasets, eval_subset=EvalSubsetConfig(max_size=250))
+    row250 = build_data(other, store, tmp_path).iloc[0]
+    np.testing.assert_array_equal(load_eval_set(store, row250.eval_set_id), mid)

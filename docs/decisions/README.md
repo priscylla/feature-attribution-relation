@@ -6,10 +6,11 @@ Each methodological or consequential architectural decision gets one record. Rec
 |---|---|---|
 | [001](001-config-and-orchestration.md) | Configuration and orchestration | Accepted |
 | [002](002-numeric-only-primary-benchmark.md) | Numeric-only primary benchmark and preprocessing | Accepted |
-| [003](003-explanation-subset.md) | Fixed explanation subset of the test set | Accepted |
+| [003](003-explanation-subset.md) | Fixed, nested explanation subsets of the test set | Accepted (amended) |
 | [004](004-dataset-discovery-and-selection.md) | Dataset discovery and selection | Accepted (criteria pending inventory review) |
 | [005](005-routine-engineering-defaults.md) | Routine engineering defaults | Accepted |
 | [006](006-scope-rq4-rq5-removed.md) | Scope narrowed to model performance (RQ4, RQ5 removed) | Accepted |
+| [007](007-dataset-rules.md) | Dataset-specific rules: missing-value sentinels, positive class, unresolved conventions | Accepted |
 
 ## Template
 

@@ -37,7 +37,7 @@ def test_tie_rule_and_explicit_positive():
     _, _, info = encode_binary_target(y)
     assert info["positive_label"] == "ab" and info["rule"] == "tie_lexicographic_max"
     y01, _, info = encode_binary_target(y, positive_class="a")
-    assert info["rule"] == "explicit" and y01.tolist() == [1, 0, 1, 0]
+    assert info["rule"] == "explicit_spec" and y01.tolist() == [1, 0, 1, 0]
     with pytest.raises(ValueError):
         encode_binary_target(y, positive_class="zzz")
 
@@ -142,3 +142,26 @@ def test_missing_rate_and_integer_detection_with_nans():
     (f,) = type_features(X, None, CFG)
     assert f.missing_rate == pytest.approx(0.25)
     assert f.integer_valued and f.n_unique == 3
+
+
+def test_positive_class_precedence_and_mapping():
+    y = pd.Series(["neg", "neg", "neg", "pos"])  # "pos" is the minority
+    _, _, info = encode_binary_target(y)
+    assert info["rule"] == "minority" and info["mapping"] == {"neg": 0, "pos": 1}
+    y01, _, info = encode_binary_target(y, documented_positive="neg", documented_source="doc §9")
+    assert info["rule"] == "documented" and info["source"] == "doc §9"
+    assert info["mapping"] == {"pos": 0, "neg": 1} and y01.tolist() == [1, 1, 1, 0]
+    _, _, info = encode_binary_target(y, positive_class="pos", documented_positive="neg")
+    assert info["rule"] == "explicit_spec" and info["positive_label"] == "pos"
+    with pytest.raises(ValueError):
+        encode_binary_target(y, documented_positive="missing")
+
+
+def test_mapping_hash_identifies_mapping():
+    from farel.data.target import label_mapping_hash
+
+    a = encode_binary_target(pd.Series(["x", "y", "y"]))[2]
+    b = encode_binary_target(pd.Series(["y", "x", "y", "y"]))[2]
+    c = encode_binary_target(pd.Series(["x", "y", "y"]), positive_class="y")[2]
+    assert a["mapping_hash"] == b["mapping_hash"] == label_mapping_hash({"y": 0, "x": 1})
+    assert c["mapping_hash"] != a["mapping_hash"]

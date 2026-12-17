@@ -28,6 +28,7 @@ from farel.config.loading import load_yaml
 from farel.data.dedup import DatasetRecord, find_related
 from farel.data.eligibility import tier1_reasons, tier2_reasons, tier3_reasons
 from farel.data.feature_types import FeatureOverrides, summarise_typing, type_features
+from farel.data.rules import UNRESOLVED_REASON, DatasetRules
 from farel.data.specs import EligibilityCriteria, FeatureTypingConfig
 
 # --------------------------------------------------------------------------- config
@@ -224,9 +225,11 @@ def build_inventory(
     base_dir: Path = Path("."),
     run_tier2: bool = True,
     progress: Callable[[str], None] | None = None,
+    rules: DatasetRules | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Return {"inventory", "references", "related_pairs", "related_groups"}."""
     log = progress or (lambda _msg: None)
+    rules = rules or DatasetRules(rules_version=0)
     refs = collect_references(config, provider, base_dir)
     log(f"{len(refs)} references from {len(config.sources)} sources")
 
@@ -308,6 +311,14 @@ def build_inventory(
             })
             if fsum.get("feature_names"):
                 row["feature_names"] = json.dumps(fsum["feature_names"])
+        rule = rules.for_dataset(f"openml-{did}")
+        if rule is not None:
+            row["dataset_rule"] = _join(k for k, present in (
+                ("positive_class", rule.positive_class is not None),
+                ("sentinels", bool(rule.missing_value_sentinels)),
+                ("unresolved", bool(rule.unresolved_conventions))) if present)
+            if rule.excluded:
+                reasons.append(UNRESOLVED_REASON)
         row["reasons"] = _join(reasons)
         row["review_notes"] = ""
         row["checks_completed"] = "tier1;tier2" if run_tier2 else "tier1"

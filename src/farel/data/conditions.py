@@ -1,8 +1,11 @@
 """Training-data conditions (extension point for E2 label noise, E3 dataset size).
 
 A condition transforms **only the training partition** (its instance_ids and
-labels). Validation/test partitions and the explanation subset are never
-altered, so the same evaluation instances are comparable across conditions.
+*encoded* 0/1 labels). Conditions never re-encode labels: the binary label
+mapping is fixed at the dataset stage (see ``farel.data.target``) and is shared
+by every split, run, architecture, checkpoint and condition. Validation/test
+partitions and the explanation subset are never altered, so the same
+evaluation instances are comparable across conditions.
 
 Only the identity condition is implemented in Phase 1. Label noise and
 subsampling will be added with E2/E3 after their design is approved (e.g.

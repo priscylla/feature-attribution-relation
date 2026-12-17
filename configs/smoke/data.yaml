@@ -1,0 +1,24 @@
+# Data smoke configuration: exercises every data stage on small datasets.
+# This is NOT the pilot. The pilot datasets are proposed in
+# docs/datasets/inventory-review.md and configured only after approval.
+# Diabetes (openml-37) is excluded by configs/datasets/dataset_rules.yaml.
+datasets:
+  - source: synthetic
+    n_samples: 2000
+    n_features: 10
+    n_informative: 5
+    correlation: 0.3
+    n_interactions: 2
+    seed: 0
+  - source: openml
+    data_id: 1462   # banknote-authentication
+  - source: openml
+    data_id: 1489   # phoneme
+
+splits:
+  - seed: 0
+
+eval_subset:
+  max_size: 500       # provisional N (ADR-003)
+  sampling_seed: 0
+  min_minority: 30

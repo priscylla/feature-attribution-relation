@@ -2,12 +2,17 @@
 
 Stage artifacts (all under the artifact store):
 
-* ``datasets/<dataset_id>``  data.parquet (_instance_id, _y, raw predictors),
+* ``datasets/<dataset_id>``  data.parquet (_instance_id, _y, _y_raw, raw predictors),
   aux.parquet (optional per-instance generator data), features.json, metadata.json
 * ``splits/<split_id>``      split.parquet (_instance_id, partition, _y)
 * ``prepared/<prepared_id>`` X.parquet (_instance_id, partition, _y, processed
   features), transformer.json (fitted state, train-only statistics)
-* ``eval_sets/<eval_set_id>`` eval_set.parquet (_instance_id, _y), diagnostics in marker
+* ``eval_sets/<eval_set_id>`` eval_order.parquet (stratified order of the whole test
+  partition: _instance_id, _y, rank), eval_set.parquet (the first min(N, n_test)),
+  diagnostics in marker. Smaller nested subsets are prefixes of the order.
+
+The binary label mapping is decided once at the dataset stage and persisted;
+downstream stages only read the encoded labels and record the mapping hash.
 
 IDs chain: dataset_id -> split_id -> {prepared_id, eval_set_id}.
 """
@@ -24,9 +29,10 @@ from pydantic import Field
 
 from farel.config.base import FrozenConfig
 from farel.data.dedup import data_fingerprint
-from farel.data.eval_subset import select_eval_subset
+from farel.data.eval_subset import order_test_partition, select_eval_subset
 from farel.data.feature_types import FeatureOverrides, summarise_typing, type_features
 from farel.data.preprocess import build_transformer
+from farel.data.rules import UNRESOLVED_REASON, DatasetRules, apply_sentinels
 from farel.data.sources import SOURCES
 from farel.data.specs import (
     DatasetSpec,
@@ -38,15 +44,15 @@ from farel.data.specs import (
     SyntheticDatasetSpec,
 )
 from farel.data.split import make_split
-from farel.data.target import encode_binary_target
+from farel.data.target import encode_binary_target, label_mapping_hash
 from farel.data.types import FeatureInfo, TabularDataset
 from farel.hashing import content_hash
 from farel.ids import make_id
 from farel.storage import ArtifactStore, read_json, read_parquet, write_json, write_parquet
 
-DATA_SCHEMA_VERSION = 1
-ID_COL, Y_COL, PART_COL = "_instance_id", "_y", "partition"
-RESERVED = {ID_COL, Y_COL, PART_COL}
+DATA_SCHEMA_VERSION = 2
+ID_COL, Y_COL, YRAW_COL, PART_COL = "_instance_id", "_y", "_y_raw", "partition"
+RESERVED = {ID_COL, Y_COL, YRAW_COL, PART_COL}
 
 STAGE_DATASETS, STAGE_SPLITS, STAGE_PREPARED, STAGE_EVAL = (
     "datasets", "splits", "prepared", "eval_sets",
@@ -84,17 +90,28 @@ def materialize_dataset(
     cache_dir: Path,
     typing_config: FeatureTypingConfig | None = None,
     overrides: FeatureOverrides | None = None,
+    rules: DatasetRules | None = None,
 ) -> str:
     typing_config = typing_config or FeatureTypingConfig()
     overrides = overrides or FeatureOverrides()
+    rules = rules or DatasetRules(rules_version=0)
     key = dataset_key(spec)
     ds_overrides = overrides.for_dataset(key)
+    rule = rules.for_dataset(key)
+    if rule is not None and rule.excluded:
+        raise DatasetNotEligibleError(
+            f"{key}: {UNRESOLVED_REASON}: "
+            + " | ".join(u.description for u in rule.unresolved_conventions)
+        )
     config = {
         "schema_version": DATA_SCHEMA_VERSION,
         "spec": spec,
         "typing": typing_config,
         "overrides": sorted((o.model_dump(mode="json") for o in ds_overrides.values()),
                             key=lambda o: o["feature"]),
+        # Only this dataset's own rule entry: editing another dataset's rule
+        # (or bumping rules_version) does not change this dataset's identity.
+        "rule": rule,
     }
     dataset_id = make_id(key, config)
 
@@ -104,19 +121,30 @@ def materialize_dataset(
         if clash:
             raise ValueError(f"Feature names clash with reserved columns: {sorted(clash)}")
         raw_ids = np.arange(len(raw.X), dtype=np.int64)
+        # Label mapping: decided once, on the full dataset, before any split.
         if raw.y_is_encoded:
             y = raw.y.to_numpy().astype(np.int8)
             keep = np.ones(len(y), dtype=bool)
             counts = np.bincount(y, minlength=2)
-            target_info = {"positive_label": "1", "negative_label": "0", "rule": "generator",
+            mapping = {"0": 0, "1": 1}
+            target_info = {"positive_label": "1", "negative_label": "0", "mapping": mapping,
+                           "mapping_hash": label_mapping_hash(mapping), "rule": "generator",
+                           "source": None,
                            "class_counts": {"0": int(counts[0]), "1": int(counts[1])},
                            "n_missing_target_dropped": 0}
         else:
-            positive = getattr(spec, "positive_class", None)
-            y, keep, target_info = encode_binary_target(raw.y, positive)
+            documented = rule.positive_class if rule is not None else None
+            y, keep, target_info = encode_binary_target(
+                raw.y,
+                positive_class=getattr(spec, "positive_class", None),
+                documented_positive=documented.label if documented else None,
+                documented_source=documented.source if documented else None,
+            )
+        y_raw = raw.y.loc[keep].astype(str).to_numpy()
         X = raw.X.loc[keep].reset_index(drop=True)
         X.columns = list(map(str, X.columns))
         ids = raw_ids[keep]
+        X, sentinel_counts = apply_sentinels(X, rule)
 
         features = type_features(X, raw.source_types, typing_config, ds_overrides)
         summary = summarise_typing(features)
@@ -126,7 +154,8 @@ def materialize_dataset(
             )
 
         table = pd.concat(
-            [pd.DataFrame({ID_COL: ids, Y_COL: y}), X.reset_index(drop=True)], axis=1
+            [pd.DataFrame({ID_COL: ids, Y_COL: y, YRAW_COL: y_raw}), X.reset_index(drop=True)],
+            axis=1,
         )
         write_parquet(table, out / "data.parquet")
         if raw.instance_aux:
@@ -141,13 +170,17 @@ def materialize_dataset(
             "n_instances": len(X),
             "n_features": X.shape[1],
             "target": target_info,
+            "rules_version": rules.rules_version,
+            "rule": rule.model_dump(mode="json") if rule is not None else None,
+            "sentinel_replacements": sentinel_counts,
             "typing": summary.to_dict(),
             "missing_rate": float(X.isna().to_numpy().mean()) if X.size else 0.0,
             "fingerprint": data_fingerprint(X, y),
             "provenance": raw.provenance,
         }
         write_json(metadata, out / "metadata.json")
-        return {"n_instances": len(X), "n_features": X.shape[1], "typing": summary.status}
+        return {"n_instances": len(X), "n_features": X.shape[1], "typing": summary.status,
+                "label_mapping_hash": target_info["mapping_hash"]}
 
     store.get_or_create(STAGE_DATASETS, dataset_id, writer, config=config)
     return dataset_id
@@ -158,7 +191,7 @@ def load_dataset(store: ArtifactStore, dataset_id: str) -> TabularDataset:
     table = read_parquet(path / "data.parquet")
     features = [FeatureInfo.from_dict(d) for d in read_json(path / "features.json")]
     meta = read_json(path / "metadata.json")
-    X = table.drop(columns=[ID_COL, Y_COL])
+    X = table.drop(columns=[ID_COL, Y_COL, YRAW_COL])
     return TabularDataset(
         dataset_id=dataset_id,
         name=meta["name"],
@@ -168,7 +201,13 @@ def load_dataset(store: ArtifactStore, dataset_id: str) -> TabularDataset:
         features=features,
         target_info=meta["target"],
         provenance=meta["provenance"],
+        y_raw=table[YRAW_COL].to_numpy().astype(str),
     )
+
+
+def label_mapping_hash_of(store: ArtifactStore, dataset_id: str) -> str:
+    return read_json(store.path(STAGE_DATASETS, dataset_id) / "metadata.json")["target"][
+        "mapping_hash"]
 
 
 # --------------------------------------------------------------------------- splits
@@ -185,6 +224,7 @@ def materialize_split(store: ArtifactStore, dataset_id: str, config: SplitConfig
         write_parquet(split, out / "split.parquet")
         counts = split.groupby([PART_COL, Y_COL]).size()
         return {
+            "label_mapping_hash": label_mapping_hash_of(store, dataset_id),
             "partition_sizes": split[PART_COL].value_counts().sort_index().to_dict(),
             "partition_class_counts": {f"{p}/{c}": int(n) for (p, c), n in counts.items()},
         }
@@ -209,7 +249,11 @@ def materialize_prepared(
         ds = load_dataset(store, dataset_id)
         split = load_split(store, split_id)
         part = dict(zip(split[ID_COL], split[PART_COL], strict=True))
+        split_y = dict(zip(split[ID_COL], split[Y_COL], strict=True))
         partitions = np.array([part[i] for i in ds.instance_id])
+        # Labels are never re-encoded downstream: they must match the dataset artifact.
+        if not np.array_equal(np.array([split_y[i] for i in ds.instance_id]), ds.y):
+            raise RuntimeError(f"Labels in split {split_id} differ from dataset {dataset_id}")
         is_train = partitions == "train"
         transformer = build_transformer(config).fit(ds.X.loc[is_train], ds.features)
         Z = transformer.transform(ds.X)
@@ -221,7 +265,8 @@ def materialize_prepared(
         state = transformer.state()
         write_json(state, out / "transformer.json")
         return {"n_output_features": len(transformer.output_features),
-                "dropped": state["dropped"]}
+                "dropped": state["dropped"],
+                "label_mapping_hash": ds.target_info["mapping_hash"]}
 
     store.get_or_create(STAGE_PREPARED, prepared_id, writer, config=config,
                         parents=[dataset_id, split_id])
@@ -264,18 +309,36 @@ def materialize_eval_set(store: ArtifactStore, split_id: str, config: EvalSubset
 
     def writer(out: Path) -> dict[str, Any]:
         split = load_split(store, split_id).rename(columns={ID_COL: "instance_id", Y_COL: "y"})
+        order = order_test_partition(split, config, split_id)
         ids, diagnostics = select_eval_subset(split, config, split_id)
         y = split.set_index("instance_id").loc[ids, "y"].to_numpy()
+        write_parquet(order.rename(columns={"instance_id": ID_COL, "y": Y_COL}),
+                      out / "eval_order.parquet")
         write_parquet(pd.DataFrame({ID_COL: ids, Y_COL: y}), out / "eval_set.parquet")
-        return diagnostics
+        split_marker = store.marker(STAGE_SPLITS, split_id)
+        return {**diagnostics,
+                "label_mapping_hash": split_marker["summary"]["label_mapping_hash"]}
 
     store.get_or_create(STAGE_EVAL, eval_set_id, writer, config=config, parents=[split_id])
     return eval_set_id
 
 
-def load_eval_set(store: ArtifactStore, eval_set_id: str) -> np.ndarray:
-    return read_parquet(store.path(STAGE_EVAL, eval_set_id) / "eval_set.parquet")[
-        ID_COL].to_numpy().astype(np.int64)
+def load_eval_set(
+    store: ArtifactStore, eval_set_id: str, size: int | None = None
+) -> np.ndarray:
+    """Sorted instance_ids of the explanation subset.
+
+    ``size`` selects a nested smaller subset: the first ``size`` instances of the
+    stratified order (must not exceed the subset's own size).
+    """
+    path = store.path(STAGE_EVAL, eval_set_id)
+    if size is None:
+        return read_parquet(path / "eval_set.parquet")[ID_COL].to_numpy().astype(np.int64)
+    n_selected = store.marker(STAGE_EVAL, eval_set_id)["summary"]["n_selected"]
+    if not 0 < size <= n_selected:
+        raise ValueError(f"size must be in [1, {n_selected}], got {size}")
+    order = read_parquet(path / "eval_order.parquet")
+    return np.sort(order.loc[order["rank"] < size, ID_COL].to_numpy().astype(np.int64))
 
 
 # --------------------------------------------------------------------------- driver
@@ -286,11 +349,12 @@ def build_data(
     store: ArtifactStore,
     cache_dir: Path,
     overrides: FeatureOverrides | None = None,
+    rules: DatasetRules | None = None,
 ) -> pd.DataFrame:
     """Materialise every (dataset, split) combination; return a manifest of IDs."""
     rows = []
     for spec in config.datasets:
-        dataset_id = materialize_dataset(spec, store, cache_dir, config.typing, overrides)
+        dataset_id = materialize_dataset(spec, store, cache_dir, config.typing, overrides, rules)
         for split_cfg in config.splits:
             split_id = materialize_split(store, dataset_id, split_cfg)
             prepared_id = materialize_prepared(store, dataset_id, split_id, config.preprocess)

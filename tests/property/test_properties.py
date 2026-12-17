@@ -80,3 +80,23 @@ def test_numeric_pipeline_standardises_train(n_train, loc, scale, seed):
     for j in range(Z.shape[1]):
         assert abs(Z[:, j].mean()) < 1e-3
         assert abs(Z[:, j].std() - 1) < 1e-3
+
+
+@SETTINGS
+@given(
+    n0=st.integers(1, 300),
+    n1=st.integers(1, 300),
+    seed=st.integers(0, 2**16),
+)
+def test_stratified_order_prefixes_are_proportional(n0, n1, seed):
+    from farel.data.eval_subset import stratified_order
+
+    y = np.array([0] * n0 + [1] * n1)
+    ids = np.arange(len(y)) * 7
+    order = stratified_order(ids, y, np.random.default_rng(seed))
+    assert sorted(order.tolist()) == sorted(ids.tolist())
+    y_by_id = dict(zip(ids.tolist(), y.tolist(), strict=True))
+    y_ordered = np.array([y_by_id[i] for i in order])
+    m = np.arange(1, len(y) + 1)
+    deviation = np.abs(np.cumsum(y_ordered) - m * n1 / len(y))
+    assert deviation.max() <= 1.0 + 1e-9

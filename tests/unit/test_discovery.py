@@ -214,3 +214,17 @@ def test_run_data_checks_tier3(tmp_path):
     assert inv.loc["openml-1", "checks_completed"] == "tier1;tier2;tier3"
     assert inv.loc["openml-2", "eligibility"] == "excluded"  # untouched
     assert isinstance(inv.loc["openml-1", "data_hash"], str)
+
+
+def test_inventory_applies_unresolved_dataset_rules(tmp_path):
+    from farel.data.rules import DatasetRule, DatasetRules, UnresolvedConvention
+
+    rules = DatasetRules(rules_version=1, rules=(DatasetRule(
+        dataset_key="openml-1",
+        unresolved_conventions=(UnresolvedConvention(description="zeros as missing?",
+                                                     evidence="undocumented"),)),))
+    inv = build_inventory(_config(tmp_path), FakeProvider(), tmp_path, rules=rules)["inventory"]
+    row = inv.set_index("dataset_key").loc["openml-1"]
+    assert row.eligibility == "excluded"
+    assert "unresolved_missing_value_convention" in row.reasons
+    assert row.dataset_rule == "unresolved"

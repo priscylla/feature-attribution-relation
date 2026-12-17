@@ -156,3 +156,24 @@ def test_numeric_pipeline_rejects_categorical_and_roundtrips_state():
     pipe = NumericPipeline().fit(X, _features(X))
     clone = NumericPipeline.from_state(pipe.state())
     np.testing.assert_array_equal(clone.transform(X), pipe.transform(X))
+
+
+def test_eval_subsets_are_nested_prefixes_and_proportional():
+    from farel.data.eval_subset import order_test_partition
+
+    split = _split(20_000, 0.17)
+    order = order_test_partition(split, EvalSubsetConfig(), "split-1")
+    assert order["rank"].tolist() == list(range(len(order)))
+    test_ids = set(split.loc[split.partition == "test", "instance_id"])
+    assert set(order.instance_id) == test_ids
+    p = order.y.mean()
+    pos = order.y.cumsum().to_numpy()
+    m = np.arange(1, len(order) + 1)
+    assert np.max(np.abs(pos - m * p)) <= 1.0  # every prefix proportional to within 1
+
+    previous: set[int] = set()
+    for n in (50, 100, 250, 500):
+        ids, diag = select_eval_subset(split, EvalSubsetConfig(max_size=n), "split-1")
+        assert previous <= set(ids) and len(ids) == n
+        assert diag["selection"] == "stratified_order_prefix"
+        previous = set(ids)
