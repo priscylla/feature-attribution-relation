@@ -1,7 +1,7 @@
 # Reviewed benchmark decisions (ADR-008). Every decision states the criteria
 # (C1-C10, see docs/datasets/benchmark-v1.md) and its evidence. Increment
 # review_version on every change.
-review_version: 12
+review_version: 13
 families:
 - family_id: nasa-mdp
   description: 'NASA Metrics Data Program software-defect datasets (PROMISE): different software projects
@@ -1030,6 +1030,20 @@ decisions:
   evidence: 'Irish educational transitions data: Type_school (secondary / vocational / primary terminal
     leaver) and Sex are categorical attributes; the OpenML version (openml-451) types them as nominal
     (excluded at tier 2 for categorical predictors); tier-3 typing flags Type_school.'
+- dataset_key: uci-329
+  decision: exclude
+  criteria:
+  - C10
+  reason: 'Unresolved patient-level dependence: most images are left/right-eye pairs from one examination
+    and no patient or image identifiers are available, so a patient-grouped split is impossible (project
+    lead decision, 2026-12-17).'
+  evidence: 'Messidor documentation (ADCIS, Messidor-2 page): ''In the original Messidor dataset, some
+    fundus images came in pairs, some others were single. Messidor-Original consists of all image pairs
+    from the original Messidor dataset, that is 529 examinations (1058 images)'', i.e. about 1,058 of
+    the 1,200 Debrecen feature rows come from paired eyes. The UCI table has no image names or patient
+    identifiers. Messidor errata list 13 duplicate image pairs (two with inconsistent grades). Checks
+    that passed: the three binary predictors are declared Binary (0/1, ADR-002); the AM/FM classifier
+    output shows no leakage evidence (DR rate 50.1% vs 54.6%).'
 flag_decisions:
 - flag: review_provenance:benchmark_transformed
   decision: exclude

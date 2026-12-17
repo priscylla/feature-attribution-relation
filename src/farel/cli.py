@@ -2,7 +2,9 @@
 
     farel data build      --config configs/smoke/data.yaml
     farel data inventory  --config configs/datasets/discovery.yaml [--tier3] [--only KEY ...]
-    farel data manifest   --inventory DIR --out FILE --id ID [--max-train N]
+    farel data external   --inventory DIR --out DIR
+    farel data manifest   --inventory DIR --out FILE --id ID [--external CSV] [--final]
+    farel data verify     --manifest FILE [--out CSV]
     farel store verify    [--store artifacts] [--stage STAGE ...]
 """
 
@@ -143,6 +145,48 @@ def _cmd_data_manifest(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_data_external(args: argparse.Namespace) -> int:
+    from farel.config import load_config
+    from farel.data.discovery import DiscoveryConfig
+    from farel.data.external_screening import run_external_screening
+    from farel.data.feature_types import FeatureOverrides
+    from farel.data.review import BenchmarkReview
+    from farel.data.rules import DatasetRules
+
+    res = run_external_screening(
+        Path(args.inventory), Path(args.out), Path(args.cache),
+        load_config(args.config, DiscoveryConfig).criteria, DatasetRules.from_yaml(args.rules),
+        BenchmarkReview.from_yaml(args.review), FeatureOverrides.from_yaml(args.overrides),
+        progress=print,
+    )
+    print(res.eligibility.value_counts().to_string())
+    print(f"External screening written to {args.out}")
+    return 0
+
+
+def _cmd_data_verify(args: argparse.Namespace) -> int:
+    from farel.data.external_screening import verify_benchmark
+    from farel.data.feature_types import FeatureOverrides
+    from farel.data.manifest import BenchmarkManifest
+    from farel.data.rules import DatasetRules
+    from farel.storage import ArtifactStore
+
+    manifest = BenchmarkManifest.from_yaml(args.manifest)
+    table = verify_benchmark(manifest, ArtifactStore(args.store), Path(args.cache),
+                             FeatureOverrides.from_yaml(args.overrides),
+                             DatasetRules.from_yaml(args.rules))
+    print(table.to_string(index=False))
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        table.to_csv(args.out, index=False)
+    bad = table[(table.integrity_problems != "")
+                | (table.positive_label.astype(str) != table.manifest_positive_label.astype(str))]
+    missing = len(manifest.entries) - len(table)
+    print(f"{manifest.manifest_id}: {len(table)} datasets built, {len(bad)} with problems, "
+          f"{missing} missing")
+    return 1 if (len(bad) or missing) else 0
+
+
 def _cmd_store_verify(args: argparse.Namespace) -> int:
     from farel.storage import ArtifactStore
 
@@ -201,6 +245,26 @@ def main(argv: list[str] | None = None) -> int:
     man.add_argument("--allow-pending", action="store_true",
                      help="write a draft manifest despite unresolved candidates")
     man.set_defaults(func=_cmd_data_manifest)
+
+    ext = data.add_parser("external", help="screen UCI and PMLB candidates (ADR-008)")
+    ext.add_argument("--inventory", required=True, help="OpenML inventory (tier 3)")
+    ext.add_argument("--out", required=True,
+                     help="output directory; catalogue snapshots found there are reused")
+    ext.add_argument("--config", default="configs/datasets/discovery.yaml")
+    ext.add_argument("--cache", default=str(DEFAULT_CACHE))
+    ext.add_argument("--overrides", default=str(DEFAULT_OVERRIDES))
+    ext.add_argument("--rules", default=str(DEFAULT_RULES))
+    ext.add_argument("--review", default=str(DEFAULT_REVIEW))
+    ext.set_defaults(func=_cmd_data_external)
+
+    ver = data.add_parser("verify", help="build a manifest's datasets and check every artifact")
+    ver.add_argument("--manifest", required=True)
+    ver.add_argument("--out", default=None, help="CSV of realised partition sizes")
+    ver.add_argument("--store", default=str(DEFAULT_STORE))
+    ver.add_argument("--cache", default=str(DEFAULT_CACHE))
+    ver.add_argument("--overrides", default=str(DEFAULT_OVERRIDES))
+    ver.add_argument("--rules", default=str(DEFAULT_RULES))
+    ver.set_defaults(func=_cmd_data_verify)
 
     store = sub.add_parser("store").add_subparsers(dest="command", required=True)
     verify = store.add_parser("verify", help="recompute SHA-256 of every artifact file")

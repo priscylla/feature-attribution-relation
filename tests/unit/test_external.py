@@ -148,3 +148,19 @@ def test_parse_uci_page_uses_embedded_full_variable_list():
 def test_fingerprint_ignores_constant_columns():
     X = pd.DataFrame({"a": [1.0, 2.0, 3.0], "b": [4.0, 5.0, 7.0]})
     assert content_fingerprint(X.assign(flag=1.0), [0, 1, 0]) == content_fingerprint(X, [0, 1, 0])
+
+
+def test_catalogue_snapshots_are_reused(tmp_path):
+    """A re-run screens the saved catalogue snapshot, without contacting the repositories."""
+    from farel.data.external_screening import load_catalogues
+
+    pd.DataFrame([{"source": "uci", "source_id": "1", "name": "a", "n_instances": 600,
+                   "retrieved_utc": "2026-01-01T00:00:00+00:00"}]).to_csv(
+        tmp_path / "uci_catalogue.csv", index=False)
+    pd.DataFrame([{"source": "pmlb", "source_id": "b", "name": "b", "n_instances": None,
+                   "retrieved_utc": "2026-01-01T00:00:00+00:00"}]).to_csv(
+        tmp_path / "pmlb_catalogue.csv", index=False)
+    cat = load_catalogues(tmp_path, tmp_path / "no-cache")
+    assert list(cat.source) == ["uci", "pmlb"]
+    assert cat.n_instances.iloc[1] is None  # missing values become None for screening
+    assert not (tmp_path / "no-cache").exists()
