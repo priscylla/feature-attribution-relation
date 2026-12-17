@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import ClassVar
 
 import numpy as np
@@ -228,3 +229,64 @@ def test_inventory_applies_unresolved_dataset_rules(tmp_path):
     assert row.eligibility == "excluded"
     assert "unresolved_missing_value_convention" in row.reasons
     assert row.dataset_rule == "unresolved"
+
+
+def test_inventory_tiers_funnel_sources_and_provenance(tmp_path):
+    from farel.data.discovery import inventory_funnel, inventory_provenance
+
+    config = _config(tmp_path)
+    result = build_inventory(config, FakeProvider(), tmp_path)
+    inv = result["inventory"].set_index("dataset_key", drop=False)
+    assert inv.loc["openml-4", "excluded_at_tier"] == "tier1"   # regression task
+    assert inv.loc["openml-2", "excluded_at_tier"] == "tier2"   # 3 classes (feature metadata)
+    assert inv.loc["openml-3", "excluded_at_tier"] == "tier2"   # categorical predictor
+    assert inv.loc["openml-1", "excluded_at_tier"] == ""
+    assert inv.loc["openml-1", "n_numeric_predictors"] == 3
+    assert inv.loc["openml-3", "n_nominal_predictors"] == 1
+    assert inv.loc["openml-1", "minority_fraction"] == pytest.approx(0.4)
+
+    funnel = inventory_funnel(result["inventory"]).set_index("stage")
+    assert funnel.loc["candidates (unique datasets + unresolved tasks)", "remaining"] == 6
+    assert funnel.loc["after resolution", "excluded"] == 1   # task 999
+    assert funnel.loc["after tier3", "remaining"] == 2        # datasets 1 and 5
+
+    sources = result["sources"].set_index("label")
+    tz = json.loads(sources.loc["tz", "version_info"])
+    assert tz["commit"] == "abc123" and len(tz["file_sha256"]) == 64 and tz["n_entries"] == 2
+
+    prov = inventory_provenance(config, result, rules_version=3, tiers_run="tier1;tier2")
+    assert prov["dataset_rules_version"] == 3 and prov["n_candidates"] == 6
+    assert prov["discovery_config"]["sources"][0]["label"] == "cc18"
+    out = write_inventory_report(result, tmp_path / "rep", prov)
+    assert (out / "provenance.json").is_file() and (out / "funnel.csv").is_file()
+
+
+def test_generic_feature_names_do_not_relate_datasets():
+    from farel.data.dedup import has_generic_names
+
+    assert has_generic_names(frozenset({"V1", "V2", "V3", "V4"}))
+    assert has_generic_names(frozenset({"x001", "x002", "age"}))
+    assert not has_generic_names(frozenset({"age", "income", "V1"}))
+    recs = [
+        DatasetRecord("openml-1", "banknote", 1372, 4, (610, 762), frozenset({"V1", "V2", "V3"})),
+        DatasetRecord("openml-2", "blood", 748, 4, (178, 570), frozenset({"V1", "V2", "V3"})),
+    ]
+    pairs, groups = find_related(recs)
+    assert pairs.empty and groups.empty
+
+
+def test_run_data_checks_after_csv_roundtrip(tmp_path):
+    result = build_inventory(_config(tmp_path), FakeProvider(), tmp_path)
+    out = write_inventory_report(result, tmp_path / "rep")
+    reloaded = {name: pd.read_csv(out / f"{name}.csv") for name in
+                ("inventory", "references", "related_pairs", "related_groups")}
+    rng = np.random.default_rng(1)
+
+    def load(data_id, target):
+        X = pd.DataFrame({"f1": rng.normal(size=40), "f2": rng.normal(size=40)})
+        return X, pd.Series(rng.choice(["a", "b"], size=40)), {"f1": "numeric", "f2": "numeric"}
+
+    checked = run_data_checks(reloaded, load, EligibilityCriteria(), FeatureTypingConfig(),
+                              FeatureOverrides(), only_keys=["openml-1"])
+    row = checked["inventory"].set_index("dataset_key").loc["openml-1"]
+    assert row.eligibility == "eligible" and isinstance(row.data_hash, str)

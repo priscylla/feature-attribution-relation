@@ -87,21 +87,39 @@ class OpenMLMetadataProvider:
 
         return [int(t) for t in openml.study.get_suite(suite_id).tasks]
 
+    def suite_info(self, suite_id: int) -> dict[str, Any]:
+        import openml
+
+        suite = openml.study.get_suite(suite_id)
+        return {
+            "suite_id": suite_id,
+            "name": suite.name,
+            "alias": getattr(suite, "alias", None),
+            "status": getattr(suite, "status", None),
+            "creation_date": str(getattr(suite, "creation_date", None)),
+            "n_tasks": len(suite.tasks or []),
+            "url": f"https://www.openml.org/s/{suite_id}",
+        }
+
     def tasks(self, task_ids: list[int]) -> pd.DataFrame:
         import openml
 
         frames = [
-            openml.tasks.list_tasks(task_id=chunk, output_format="dataframe")
+            # status="all": benchmark lists may reference deactivated tasks; the task
+            # status is recorded, while eligibility is judged on the dataset.
+            openml.tasks.list_tasks(task_id=chunk, output_format="dataframe", status="all")
             for chunk in _chunks(sorted(set(task_ids)), self.chunk_size)
         ]
         df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
         if df.empty:
-            return pd.DataFrame(columns=["task_id", "data_id", "task_type", "target"])
+            return pd.DataFrame(columns=["task_id", "data_id", "task_type", "target",
+                                         "task_status"])
         return pd.DataFrame({
             "task_id": df["tid"].astype(int),
             "data_id": df["did"].astype(int),
             "task_type": df["task_type"].astype(str),
             "target": df["target_feature"].astype(str),
+            "task_status": df["status"].astype(str) if "status" in df else None,
         })
 
     def datasets(self, data_ids: list[int]) -> pd.DataFrame:
@@ -247,7 +265,8 @@ def build_inventory(
                 unresolved_tasks.append(r)
                 continue
             resolved.append({**r, "task_id": int(r["task_id"]), "data_id": int(t["data_id"]),
-                             "task_type": t["task_type"], "target": t["target"]})
+                             "task_type": t["task_type"], "target": t["target"],
+                             "task_status": t.get("task_status")})
         else:
             resolved.append({**r, "task_id": None, "data_id": int(r["data_id"]),
                              "task_type": None, "target": None})
@@ -283,42 +302,62 @@ def build_inventory(
             "task_ids": _join(sorted({int(t) for t in sub.task_id if t is not None
                                       and not pd.isna(t)})),
             "task_types": _join(task_types),
+            "task_statuses": _join(sorted({s for s in sub.get("task_status", [])
+                                           if isinstance(s, str) and s})),
             "n_instances": m.get("n_instances"),
             "n_classes": m.get("n_classes"),
             "minority_size": m.get("minority_size"),
             "majority_size": m.get("majority_size"),
         }
-        reasons += tier1_reasons(
+        resolution_reasons = list(reasons)
+        t1 = tier1_reasons(
             {"status": m.get("status"), "task_types": task_types, "n_classes": m.get("n_classes"),
              "target_is_default": True if not task_types else None,
              "n_instances": m.get("n_instances")},
             config.criteria,
         )
+        reasons += t1
+        t2: list[str] = []
+        mn, mj = m.get("minority_size"), m.get("majority_size")
+        if mn is not None and mj is not None and mn == mn and mj == mj and (mn + mj) > 0:
+            row["minority_fraction"] = float(mn) / float(mn + mj)
         if run_tier2 and m:
             try:
                 fmeta = provider.dataset_features(did)
                 fsum = summarise_feature_metadata(fmeta, target, m.get("n_instances"))
             except Exception as exc:  # network/metadata problems are reported, not fatal
                 fsum = {"error": f"{type(exc).__name__}"}
-            reasons += [r for r in tier2_reasons(fsum, config.criteria) if r not in reasons]
+            t2 = [r for r in tier2_reasons(fsum, config.criteria) if r not in reasons]
+            reasons += t2
+            n_nominal = len(fsum.get("nominal_predictors", []) or [])
+            n_unsupported = len(fsum.get("unsupported_predictors", []) or [])
+            n_pred = fsum.get("n_predictors")
             row.update({
                 "target": fsum.get("target", target),
                 "target_is_default": fsum.get("target_is_default"),
                 "target_n_classes": fsum.get("target_n_classes"),
                 "n_predictors": fsum.get("n_predictors"),
-                "n_nominal_predictors": len(fsum.get("nominal_predictors", []) or []),
+                "n_numeric_predictors": (n_pred - n_nominal - n_unsupported)
+                if n_pred is not None else None,
+                "n_nominal_predictors": n_nominal,
+                "n_unsupported_predictors": n_unsupported,
                 "predictor_missing_rate": fsum.get("predictor_missing_rate"),
             })
             if fsum.get("feature_names"):
                 row["feature_names"] = json.dumps(fsum["feature_names"])
         rule = rules.for_dataset(f"openml-{did}")
+        rule_reasons: list[str] = []
         if rule is not None:
             row["dataset_rule"] = _join(k for k, present in (
                 ("positive_class", rule.positive_class is not None),
                 ("sentinels", bool(rule.missing_value_sentinels)),
                 ("unresolved", bool(rule.unresolved_conventions))) if present)
             if rule.excluded:
+                rule_reasons.append(UNRESOLVED_REASON)
                 reasons.append(UNRESOLVED_REASON)
+        row["excluded_at_tier"] = next(
+            (tier for tier, rs in (("resolution", resolution_reasons), ("tier1", t1),
+                                   ("tier2", t2), ("rules", rule_reasons)) if rs), "")
         row["reasons"] = _join(reasons)
         row["review_notes"] = ""
         row["checks_completed"] = "tier1;tier2" if run_tier2 else "tier1"
@@ -330,6 +369,7 @@ def build_inventory(
                      "sources": f"{r['source_label']}[{r['source_ref']}]",
                      "source_labels": r["source_label"], "task_ids": str(int(r["task_id"])),
                      "reasons": "task_not_found", "eligibility": "excluded",
+                     "excluded_at_tier": "resolution",
                      "checks_completed": "tier1", "review_notes": ""})
 
     inventory = pd.DataFrame(rows)
@@ -339,7 +379,48 @@ def build_inventory(
     pairs, groups = _related(inventory, config.feature_overlap_threshold)
     inventory = _attach_groups(inventory, groups)
     return {"inventory": inventory, "references": refs_resolved,
-            "related_pairs": pairs, "related_groups": groups}
+            "related_pairs": pairs, "related_groups": groups,
+            "sources": _sources_table(config, provider, refs, base_dir)}
+
+
+def _sources_table(
+    config: DiscoveryConfig, provider: MetadataProvider, refs: pd.DataFrame, base_dir: Path
+) -> pd.DataFrame:
+    """One row per configured source with its version information."""
+    import hashlib
+
+    rows = []
+    for src in config.sources:
+        n_refs = int((refs.source_label == src.label).sum()) if len(refs) else 0
+        row: dict[str, Any] = {"label": src.label, "kind": src.kind,
+                               "ids": _join(src.ids), "path": src.path, "n_references": n_refs}
+        if src.kind == "openml_suite" and hasattr(provider, "suite_info"):
+            infos = [provider.suite_info(i) for i in src.ids]
+            row["version_info"] = json.dumps(infos)
+        elif src.kind == "task_list_file" and src.path:
+            raw = (base_dir / src.path).read_bytes()
+            data = load_yaml(base_dir / src.path)
+            row["version_info"] = json.dumps({
+                "url": data.get("url"), "commit": data.get("commit"),
+                "file_sha256": hashlib.sha256(raw).hexdigest(),
+                "n_entries": len(data.get("entries", [])),
+            })
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def inventory_funnel(inventory: pd.DataFrame) -> pd.DataFrame:
+    """Counts of candidates surviving each screening tier."""
+    total = len(inventory)
+    tiers = ["resolution", "tier1", "tier2", "rules", "tier3"]
+    rows = [{"stage": "candidates (unique datasets + unresolved tasks)", "remaining": total}]
+    remaining = total
+    excl = inventory.get("excluded_at_tier", pd.Series([""] * total)).fillna("")
+    for tier in tiers:
+        n = int((excl == tier).sum())
+        remaining -= n
+        rows.append({"stage": f"after {tier}", "excluded": n, "remaining": remaining})
+    return pd.DataFrame(rows)
 
 
 def _related(inventory: pd.DataFrame, threshold: float) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -397,6 +478,10 @@ def run_data_checks(
 
     log = progress or (lambda _msg: None)
     inv = result["inventory"].copy()
+    # Text columns may have been read back from CSV as all-NaN float columns.
+    for col in ("reasons", "review_notes", "data_hash", "feature_names", "checks_completed",
+                "eligibility", "excluded_at_tier"):
+        inv[col] = inv[col].astype(object) if col in inv else None
     keys = set(only_keys) if only_keys is not None else None
     for idx, r in inv.iterrows():
         if r["eligibility"] != "pending_data_checks":
@@ -424,6 +509,8 @@ def run_data_checks(
         inv.loc[idx, "review_notes"] = _join(review)
         inv.loc[idx, "binary_share"] = summary.binary_share
         inv.loc[idx, "checks_completed"] = "tier1;tier2;tier3"
+        if exclusions:
+            inv.loc[idx, "excluded_at_tier"] = "tier3"
         inv.loc[idx, "eligibility"] = (
             "excluded" if exclusions else ("pending_review" if review else "eligible")
         )
@@ -434,18 +521,53 @@ def run_data_checks(
     return {**result, "inventory": inv, "related_pairs": pairs, "related_groups": groups}
 
 
-def write_inventory_report(result: dict[str, pd.DataFrame], out_dir: Path) -> Path:
+def inventory_provenance(
+    config: DiscoveryConfig, result: dict[str, pd.DataFrame], rules_version: int,
+    tiers_run: str,
+) -> dict[str, Any]:
+    from datetime import UTC, datetime
+
+    from farel.storage.store import environment_info
+
+    sources = result.get("sources", pd.DataFrame())
+    return {
+        "generated_at_utc": datetime.now(UTC).isoformat(timespec="seconds"),
+        "tiers_run": tiers_run,
+        "discovery_config": config.model_dump(mode="json"),
+        "dataset_rules_version": rules_version,
+        "sources": [
+            {**{k: (None if isinstance(v, float) and v != v else v)
+                for k, v in r.items() if k != "version_info"},
+             "version_info": json.loads(r["version_info"])
+             if isinstance(r.get("version_info"), str) else None}
+            for r in sources.to_dict("records")
+        ],
+        "n_candidates": len(result["inventory"]),
+        "environment": environment_info(),
+    }
+
+
+def write_inventory_report(
+    result: dict[str, pd.DataFrame], out_dir: Path, provenance: dict[str, Any] | None = None
+) -> Path:
+    from farel.storage.io import write_json
+
     out_dir.mkdir(parents=True, exist_ok=True)
     for name, df in result.items():
         df.to_csv(out_dir / f"{name}.csv", index=False)
+    if provenance is not None:
+        write_json(provenance, out_dir / "provenance.json")
     inv = result["inventory"]
+    funnel = inventory_funnel(inv)
+    funnel.to_csv(out_dir / "funnel.csv", index=False)
     counts = inv["eligibility"].value_counts().to_dict()
     reason_counts: dict[str, int] = {}
     for rs in inv["reasons"].fillna(""):
         for reason in filter(None, str(rs).split(";")):
             key = reason.split(":")[0]
             reason_counts[key] = reason_counts.get(key, 0) + 1
-    lines = ["# Dataset inventory report", "", "## Status counts", ""]
+    lines = ["# Dataset inventory report", "", "## Funnel", "",
+             "```", funnel.to_string(index=False), "```", "", "## Status counts", ""]
     lines += [f"- {k}: {v}" for k, v in sorted(counts.items())]
     lines += ["", "## Exclusion reasons (a dataset may have several)", ""]
     lines += [f"- {k}: {v}" for k, v in sorted(reason_counts.items(), key=lambda kv: -kv[1])]

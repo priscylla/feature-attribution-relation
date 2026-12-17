@@ -38,6 +38,7 @@ def _cmd_data_inventory(args: argparse.Namespace) -> int:
         DiscoveryConfig,
         OpenMLMetadataProvider,
         build_inventory,
+        inventory_provenance,
         run_data_checks,
         write_inventory_report,
     )
@@ -62,7 +63,10 @@ def _cmd_data_inventory(args: argparse.Namespace) -> int:
             FeatureOverrides.from_yaml(args.overrides), config.feature_overlap_threshold,
             only_keys=args.only or None, progress=print,
         )
-    out = write_inventory_report(result, Path(args.out))
+    rules = DatasetRules.from_yaml(args.rules)
+    provenance = inventory_provenance(config, result, rules.rules_version,
+                                      "tier1;tier2;tier3" if args.tier3 else "tier1;tier2")
+    out = write_inventory_report(result, Path(args.out), provenance)
     print(f"Report written to {out}")
     return 0
 

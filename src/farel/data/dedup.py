@@ -6,7 +6,8 @@ Rules (each applied only when both records carry the needed fields):
 * ``same_normalized_name``  names equal after lowercasing and removing
   non-alphanumerics and version-like suffixes (versions, renamed copies)
 * ``identical_data``        order-invariant hash of (features, target) equal
-* ``same_feature_names``    identical feature-name sets (>= 2 features)
+* ``same_feature_names``    identical feature-name sets (>= 2 features); like the
+  next rule, skipped when feature names are mostly placeholders (V1, x2, ...)
 * ``high_feature_overlap``  Jaccard of feature-name sets >= threshold (subsets,
   feature-removed copies)
 * ``same_shape_and_target`` same n_instances, n_features and class counts
@@ -24,6 +25,10 @@ import numpy as np
 import pandas as pd
 
 _NON_ALNUM = re.compile(r"[^a-z0-9]+")
+# Placeholder feature names (V1, x003, att12, ...) carry no information about
+# dataset identity; name-based rules are skipped for such feature sets.
+_GENERIC_NAME = re.compile(
+    r"^(v|x|f|a|c|att|attr|attribute|var|variable|feature|feat|col|column)\d+$")
 _VERSION_SUFFIX = re.compile(r"(v(ersion)?\d+|\d+)$")
 
 
@@ -71,13 +76,23 @@ class DatasetRecord:
     data_hash: str | None = None
 
 
+def has_generic_names(names: frozenset[str], threshold: float = 0.5) -> bool:
+    if not names:
+        return False
+    generic = sum(bool(_GENERIC_NAME.match(_norm_feature(n))) for n in names)
+    return generic / len(names) >= threshold
+
+
 def _pair_reasons(a: DatasetRecord, b: DatasetRecord, jaccard_threshold: float) -> list[str]:
     reasons = []
     if normalize_name(a.name) == normalize_name(b.name):
         reasons.append("same_normalized_name")
     if a.data_hash and b.data_hash and a.data_hash == b.data_hash:
         reasons.append("identical_data")
-    if a.feature_names is not None and b.feature_names is not None:
+    if (
+        a.feature_names is not None and b.feature_names is not None
+        and not has_generic_names(a.feature_names) and not has_generic_names(b.feature_names)
+    ):
         fa = {_norm_feature(f) for f in a.feature_names}
         fb = {_norm_feature(f) for f in b.feature_names}
         if len(fa) >= 2 and fa == fb:
