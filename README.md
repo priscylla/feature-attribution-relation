@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1, milestones M0–M2** (infrastructure, configuration and storage, data layer). Models, attributions and agreement metrics come in M3–M6.
+Status: **Phase 1, milestones M0–M2 complete**; benchmark-v1 finalised ([docs/datasets/benchmark-v1.md](docs/datasets/benchmark-v1.md)). Models, attributions and agreement metrics come in M3–M6.
 
 ## Setup
 
@@ -23,6 +23,10 @@ uv run farel data build --config configs/smoke/data.yaml
 
 # Candidate dataset inventory (metadata tiers 1-2); add --tier3 to download data
 uv run farel data inventory --config configs/datasets/discovery.yaml
+
+# Benchmark manifest from a reviewed tier-3 inventory; integrity check of artifacts
+uv run farel data manifest --inventory <dir> --out <file> --id <id> --max-train 100000
+uv run farel store verify
 ```
 
 Artifacts go to `artifacts/<stage>/<artifact_id>/`. Each artifact is immutable, written atomically, and has a `_COMPLETE.json` marker recording its config, parent IDs, environment and timing. A rerun reuses complete artifacts.
@@ -36,7 +40,8 @@ src/farel/
   storage/       artifact store (atomic writes, markers), parquet/json IO
   data/          sources (OpenML, synthetic), feature typing, eligibility, discovery,
                  dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
-configs/         datasets/ (discovery pool, TabZilla list, feature overrides, dataset rules), smoke/
+configs/         benchmark/ (benchmark manifest), datasets/ (discovery pool, TabZilla list, feature
+                 overrides, dataset rules, reviewed decisions), pilot/, smoke/
 docs/            research-plan.md, decisions/ (ADRs), datasets/ (inventory snapshots and reviews)
 tests/           unit/, property/, integration/
 ```

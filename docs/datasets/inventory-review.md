@@ -1,5 +1,7 @@
 # Dataset inventory review (2026-12-17)
 
+> **Superseded** by [benchmark-v1.md](benchmark-v1.md) and ADR-008. This is the pre-approval proposal; it is kept unchanged for the record.
+
 **Status: proposal for review. The benchmark is *not* final.** Once the criteria and the selection are approved, a separate benchmark manifest will list the exact datasets and versions.
 
 Snapshot files (in this folder):

@@ -1,0 +1,23 @@
+# Phase 1 pilot data configuration (datasets from benchmark-v1).
+# Approved by the project lead (2026-12-17): MagicTelescope (gamma positive,
+# see configs/datasets/dataset_rules.yaml) and spambase.
+# Third dataset PENDING APPROVAL: ada (41156) was evaluated and is not
+# eligible (concealed provenance, upstream categorical encoding); proposed
+# replacement qsar-biodeg (1494), alternative APSFailure (41138). See
+# docs/datasets/benchmark-v1.md, section "Pilot".
+datasets:
+  - source: openml
+    data_id: 1120     # MagicTelescope
+    target: "class:"
+  - source: openml
+    data_id: 44       # spambase
+    target: class
+
+splits:
+  - seed: 0
+    max_train_instances: 100000
+
+eval_subset:
+  max_size: 500
+  sampling_seed: 0
+  min_minority: 30
