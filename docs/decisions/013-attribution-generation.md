@@ -159,3 +159,68 @@ These outcomes were obtained under the protocols above; no decision in this ADR 
 - **Completeness:** DeepLIFT, DeepSHAP and KernelSHAP are within tolerance everywhere. Integrated Gradients keeps 2,235 residual MLP flags (1.1–3.0% of instance-checkpoints) after escalation to 200 steps; they are recorded, not excluded.
 - **Probability target:** in float64, attributions collapse to exactly zero for confident *positive* predictions (z > 36.74) for Saliency, Input × Gradient, Feature Ablation and SmoothGrad. How to handle this is an open decision for the project lead.
 - **Benchmark estimate:** about 72 CPU-hours (conservative; range 40–90) and 12–14 GB.
+
+## Amendment 1 (2026-12-18): numerical corrections (approved by the project lead)
+
+This amendment was approved after the pilot (see the addendum above). It was written, and the code and its synthetic validation committed, **before** any corrected pilot artifact was generated. The logit target remains primary, and the methods, checkpoints and sampling budgets are unchanged.
+
+### A1.1 Probability target: translated output for confident positive predictions
+
+**Problem (pilot §3).** In float64, p₁ = σ(z) rounds to exactly 1 for z > 36.74, and autograd's σ(1 − σ) loses relative precision well before that. As a result, probability-target attributions of confident **positive** predictions collapsed to exactly zero (Saliency, Input × Gradient, Feature Ablation, SmoothGrad), while confident negatives did not.
+
+**Rule.**
+- For each instance and checkpoint, the float64 logit z(x) of the **original instance** chooses the representation:
+  - z(x) > 0: the target is **p₁ − 1 = −σ(−z)**;
+  - z(x) ≤ 0: the target is p₁ = σ(z).
+- The chosen representation is applied to **all of that instance's perturbations, baselines, background samples and interpolation points, and to every one of the ten methods**.
+- **Implementation:** the translated head is `net → Linear(−1) → Sigmoid → Linear(−1)`, built from standard modules so that Captum's DeepLIFT rules and SHAP's `DeepExplainer` handle it natively. Instances are split by representation and the results merged in the original order; because seeds are per instance, the split does not change the random draws.
+- **Recorded per instance and checkpoint:** `target_logit` (z in float64) and `p1_offset` (0 or −1; the target is p₁ + offset).
+- **No instance is excluded,** and every numerical flag is kept.
+
+**Why this is valid.** A constant translation leaves every method's attributions unchanged mathematically:
+- gradient methods see the same gradients;
+- difference-based methods (Feature Ablation, DeepLIFT, DeepSHAP, IG, KernelSHAP) see the same differences;
+- LIME's ridge does not penalise the intercept, so the coefficients and R² are unchanged and only the intercept shifts, by −1.
+
+The completeness gaps and tolerances are unchanged. The translation changes only the floating-point evaluation, which is accurate near p₁ = 1 because σ(−z) is small and representable.
+
+**Synthetic validation, done before application** (`tests/unit/test_probability_representation.py`; exploratory script output in `reports/generated/m5-translation-validation.csv`):
+
+| Check | Result |
+|---|---|
+| Translation invariance, all ten methods (MLP, logits spanning both signs, same seeds) | Equal to ≤ 2e-15 relative; LIME intercept shift −1 to 2e-16; R² and completeness gaps equal |
+| Saturated logistic (z = 10–60), closed forms computed stably | Translated: Saliency, Input × Gradient, Feature Ablation, DeepLIFT and DeepSHAP within ≤ 8e-15 relative. Untranslated p₁: Saliency, Input × Gradient and SmoothGrad give zero vectors at z ≥ 40, and Feature Ablation and LIME at z = 60. |
+| Signs | Contributions have the sign of w_j(x_j − reference); slopes (Saliency, SmoothGrad, LIME) the sign of w_j; all agree under the translated output |
+| Completeness on the translated target at saturation | IG, DeepLIFT, DeepSHAP and KernelSHAP: 0 flags |
+| Saturated MLP, logits from −132 to +132 (both signs), per-instance selection | Saliency and Feature Ablation match stable references to ≤ 5e-14 relative; no zero vectors; offsets and logits recorded exactly |
+| Library compatibility | `DeepExplainer`: no warnings. Captum DeepLIFT: the same two notices as for the logit. LIME and KernelSHAP (identity link) accept outputs in [−1, 0]. |
+| Logit target | Bitwise unchanged (stage digest identical) |
+
+**Remaining limitations, reported and not corrected:**
+- For |z| ≳ 745, σ(−|z|) underflows to 0 in float64. Probability-target attributions are then zero **for either class**; the limit is now symmetric.
+- A perturbed or noisy point far on the opposite side of the decision boundary (e.g. z ≪ 0 for an instance with z(x) > 0) is evaluated less precisely. Its exact contribution is ∝ e^{−|z|} and negligible next to the points near the instance.
+- Under the probability target, attributions of confidently classified instances are genuinely tiny (∝ e^{−|z|}). They are now represented accurately, but they remain small in absolute terms. Scale-free agreement metrics are unaffected; absolute-scale summaries are not.
+
+**Identity:**
+- Probability-target artifact IDs include `probability_representation = "translated_if_positive_logit"`, so they are regenerated.
+- **Logit-target IDs and outputs are unchanged**, so their artifacts are reused, except IG (§A1.2).
+- The attribution stage version stays 1, because identity changes through the configuration. The stage-digest guard now also covers probability-target attributions and diagnostics.
+- The superseded probability artifacts stay in the store, unreachable. Nothing is deleted without the project lead's confirmation.
+
+### A1.2 Integrated Gradients: third escalation level
+
+- **Escalation:** 50 → 200 → **1,000** Gauss–Legendre steps (`escalation_steps = (200, 1000)`). An instance still failing after a level is re-integrated from scratch at the next level, and it stops at the first level that passes. `ig_steps` records the final level, and remaining failures stay flagged.
+- **Artifacts:** IG artifacts for both targets are regenerated, because the specification changes.
+- **Convergence comparison** on a validation sample fixed in advance (logit target, the primary target):
+  - **Runs and checkpoints:** the nine pilot MLP runs at two checkpoints each: the primary checkpoint and the final checkpoint (step 10,000).
+  - **Sample A (independent of flags):** 50 explanation-subset instances per run, drawn uniformly without replacement with a seed derived from (0, split, "ig-convergence").
+  - **Sample B (targeted):** every instance at those checkpoints that is flagged after 200 steps in the version-1 artifacts.
+  - **Computation:** IG at 50, 200 and 1,000 steps, plus a 4,000-step Gauss–Legendre reference, all with the same baseline.
+  - **Reported:** relative L2 distance to the reference; Spearman ρ and sign agreement between 200 and 1,000 steps; the completeness gap at each level.
+
+  This comparison is descriptive, and the protocol does not depend on its result. Logistic regression is excluded, because IG is exact for a linear logit.
+- **Also reported:** the added computational cost, and the completeness failure rates before and after the change.
+
+### A1.3 Unchanged
+
+All ten methods, all 30 checkpoints, the frozen sampling budgets, the background and reference, the common random numbers, and the stability criterion and its diagnostics (including the lower-tail statistics) are unchanged. No between-method agreement is computed.

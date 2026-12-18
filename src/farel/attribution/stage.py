@@ -6,7 +6,8 @@
     attributions.parquet  rows (step, _instance_id); columns a0000.. = signed attribution
                           of each effective feature (names in method.json), float64
     diagnostics.parquet   per (step, instance): method-specific diagnostics (completeness
-                          or additivity only where theoretically applicable)
+                          or additivity only where theoretically applicable); probability
+                          target: also target_logit and p1_offset (ADR-013 amendment 1)
     model_checks.parquet  per step: float64-conversion check against the stored float32
                           logits (all prepared instances)
     method.json           resolved configuration, family, feature names, warnings
@@ -21,9 +22,10 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import torch
 from torch import nn
 
-from farel.attribution.methods import AttributionContext, run_adapter
+from farel.attribution.methods import AttributionContext, AttributionResult, run_adapter
 from farel.attribution.specs import COMPLETENESS, FAMILIES, AttributionSettings, BackgroundConfig
 from farel.data.pipeline import STAGE_PREPARED, load_eval_set, load_prepared
 from farel.ids import make_id
@@ -82,14 +84,86 @@ def load_background(store: ArtifactStore, background_id: str) -> np.ndarray:
 # --------------------------------------------------------------------------- models
 
 
-def target_model(store: ArtifactStore, run_id: str, step: int, target: str) -> nn.Module:
+# Probability-target representation (ADR-013 amendment 1). p1 = sigmoid(z) rounds to 1 for
+# z > ~36.7 in float64, and its gradient sigmoid(z)(1 - sigmoid(z)) cancels catastrophically
+# well before that. For an instance with z(x) > 0 the target is therefore represented as the
+# translated output p1 - 1 = -sigmoid(-z), which is accurate near p1 = 1. The choice is made
+# once per (instance, checkpoint) from the original instance and kept for all of its
+# perturbations, baselines and background samples, and for every method. A constant
+# translation leaves every method's attributions unchanged mathematically (LIME's intercept
+# and the target value itself shift by -1).
+PROBABILITY_REPRESENTATION = "translated_if_positive_logit"
+
+
+def _negation() -> nn.Linear:
+    lin = nn.Linear(1, 1).double()
+    with torch.no_grad():
+        lin.weight.fill_(-1.0)
+        lin.bias.zero_()
+    return lin.requires_grad_(False)
+
+
+def probability_head(base: nn.Module, translated: bool) -> nn.Module:
+    """p1 = sigmoid(z) or, if ``translated``, p1 - 1 = -sigmoid(-z) (standard modules only,
+    so that Captum's DeepLIFT rules and SHAP's DeepExplainer handle it natively)."""
+    if not translated:
+        return nn.Sequential(OrderedDict([("net", base), ("sigmoid", nn.Sigmoid())])).eval()
+    return nn.Sequential(OrderedDict([("net", base), ("negate_in", _negation()),
+                                      ("sigmoid", nn.Sigmoid()),
+                                      ("negate_out", _negation())])).eval()
+
+
+def target_model(store: ArtifactStore, run_id: str, step: int, target: str,
+                 translated: bool = False) -> nn.Module:
     """The checkpoint as a float64 model whose single output is the attribution target."""
     base = load_model(store, run_id, step).double().eval()
     if target == "logit":
+        if translated:
+            raise ValueError("the logit target has no translated representation")
         return base
-    if target == "probability":  # positive-class probability p1 = sigmoid(z)
-        return nn.Sequential(OrderedDict([("net", base), ("sigmoid", nn.Sigmoid())])).eval()
+    if target == "probability":
+        return probability_head(base, translated)
     raise ValueError(f"unknown target {target!r}")
+
+
+def attribute_instances(spec: Any, base: nn.Module, target: str, X: np.ndarray,
+                        seeds: np.ndarray, background: np.ndarray, reference: np.ndarray,
+                        train_X: np.ndarray | None) -> tuple[AttributionResult, list[str]]:
+    """Attributions of ``X`` for one model state (``base``: float64 logit model).
+
+    Logit target: one call. Probability target: instances with z(x) > 0 use the translated
+    output, the others p1; two calls, merged in the original order. Per-instance seeds make
+    the split irrelevant for the stochastic methods. Adds diagnostics ``target_logit`` (z in
+    float64) and ``p1_offset`` (0 or -1: the target is p1 + offset) for the probability target.
+    """
+    kwargs = {"background": background, "reference": reference, "train_X": train_X}
+    if target == "logit":
+        ctx = AttributionContext(model=base, **kwargs)
+        return run_adapter(spec, ctx, X, seeds), list(ctx.warnings)
+    if target != "probability":
+        raise ValueError(f"unknown target {target!r}")
+    with torch.no_grad():
+        z = base(torch.as_tensor(np.asarray(X, dtype=np.float64))).numpy().ravel().copy()
+    translated = z > 0
+    A = np.empty(X.shape, dtype=np.float64)
+    diags: dict[str, np.ndarray] = {}
+    warns: list[str] = []
+    for flag in (False, True):
+        m = translated == flag
+        if not m.any():
+            continue
+        ctx = AttributionContext(model=probability_head(base, flag), **kwargs)
+        r = run_adapter(spec, ctx, X[m], seeds[m])
+        A[m] = r.attributions
+        for k, v in r.diagnostics.items():
+            v = np.asarray(v)
+            if k not in diags:
+                diags[k] = np.zeros(len(X), dtype=v.dtype)
+            diags[k][m] = v
+        warns.extend(ctx.warnings)
+    diags["target_logit"] = z
+    diags["p1_offset"] = np.where(translated, -1.0, 0.0)
+    return AttributionResult(A, diags), warns
 
 
 def float64_check(store: ArtifactStore, run_id: str, step: int, X: np.ndarray,
@@ -128,6 +202,8 @@ def attribution_id_for(run_id: str, eval_set_id: str, background_id: str, spec: 
     cfg = {"stage_version": ATTR_STAGE_VERSION, "method": spec, "target": settings.target,
            "precision": settings.precision, "seed": settings.seed, "steps": list(steps),
            "float64_tolerance": settings.float64_tolerance}
+    if settings.target == "probability":  # logit-target identities are unaffected
+        cfg["probability_representation"] = PROBABILITY_REPRESENTATION
     return make_id(f"attr-{spec.method}", cfg, [run_id, eval_set_id, background_id])
 
 
@@ -164,11 +240,10 @@ def attribute_run(
         for step in steps:
             checks.append(float64_check(store, run_id, step, data.X, data.instance_id,
                                         settings.float64_tolerance))
-            ctx = AttributionContext(model=target_model(store, run_id, step, settings.target),
-                                     background=background, reference=reference,
-                                     train_X=train_X)
-            res = run_adapter(spec, ctx, X, seeds)
-            warns.update(ctx.warnings)
+            base = target_model(store, run_id, step, "logit")
+            res, w = attribute_instances(spec, base, settings.target, X, seeds, background,
+                                         reference, train_X)
+            warns.update(w)
             df = pd.DataFrame(res.attributions, columns=cols)
             df.insert(0, "_instance_id", subset)
             df.insert(0, "step", np.int32(step))
@@ -184,6 +259,8 @@ def attribute_run(
         write_json({
             "run_id": run_id, "method": spec.method, "family": FAMILIES[spec.method],
             "spec": spec, "target": settings.target, "precision": settings.precision,
+            **({"probability_representation": PROBABILITY_REPRESENTATION}
+               if settings.target == "probability" else {}),
             "steps": list(steps), "n_instances": len(subset),
             "feature_names": data.feature_names, "background_id": background_id,
             "reference": "training mean (zero vector in standardised space)",
@@ -199,7 +276,9 @@ def attribute_run(
 
     store.get_or_create(ATTR_STAGE, attr_id, writer,
                         config={"stage_version": ATTR_STAGE_VERSION, "method": spec,
-                                "target": settings.target, "steps": list(steps)},
+                                "target": settings.target, "steps": list(steps),
+                                **({"probability_representation": PROBABILITY_REPRESENTATION}
+                                   if settings.target == "probability" else {})},
                         parents=[run_id, eval_set_id, background_id])
     return attr_id
 

@@ -61,8 +61,18 @@ def test_attribution_stage_output_matches_version(tmp_path):
     for spec in specs:
         aid = attribute_run(store, rid, d.prepared_id, d.eval_set_id, bg, spec, settings, steps)
         parts.append(_digest(read_parquet(store.path(ATTR_STAGE, aid) / "attributions.parquet")))
+    # Probability target (translated representation, ADR-013 amendment 1): attributions and
+    # diagnostics, including target_logit and p1_offset. Kept separate so that the logit
+    # digest above demonstrates that logit-target output is unchanged.
+    prob = settings.model_copy(update={"target": "probability"})
+    prob_parts = []
+    for spec in specs:
+        aid = attribute_run(store, rid, d.prepared_id, d.eval_set_id, bg, spec, prob, steps)
+        for f in ("attributions.parquet", "diagnostics.parquet"):
+            prob_parts.append(_digest(read_parquet(store.path(ATTR_STAGE, aid) / f)))
     current = {"versions": [BG_STAGE_VERSION, ATTR_STAGE_VERSION],
-               "digest": content_hash(parts, length=None)}
+               "digest": content_hash(parts, length=None),
+               "probability_digest": content_hash(prob_parts, length=None)}
     if os.environ.get("FAREL_UPDATE_STAGE_DIGESTS") == "1":
         DIGEST.write_text(json.dumps(current, indent=2, sort_keys=True) + "\n")
         return
@@ -71,3 +81,5 @@ def test_attribution_stage_output_matches_version(tmp_path):
         raise AssertionError("attribution stage versions changed; refresh the digest")
     assert recorded["digest"] == current["digest"], (
         "attribution output changed but the stage versions were not bumped")
+    assert recorded["probability_digest"] == current["probability_digest"], (
+        "probability-target output changed without a version or representation change")

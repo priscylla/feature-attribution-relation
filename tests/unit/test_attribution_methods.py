@@ -150,7 +150,7 @@ def test_integrated_gradients_escalates_only_failing_instances():
     model = _mlp()
     ctx = _ctx(model)
     X = _X() * 3
-    tight = IntegratedGradientsSpec(n_steps=4, escalated_n_steps=400, abs_tolerance=1e-12,
+    tight = IntegratedGradientsSpec(n_steps=4, escalation_steps=(400,), abs_tolerance=1e-12,
                                     rel_tolerance=1e-12)
     diag = run_adapter(tight, ctx, X, SEEDS).diagnostics
     assert set(np.unique(diag["ig_steps"])) <= {4, 400} and (diag["ig_steps"] == 400).any()

@@ -53,7 +53,9 @@ class InputXGradientSpec(FrozenConfig):
 class IntegratedGradientsSpec(FrozenConfig):
     method: Literal["integrated_gradients"] = "integrated_gradients"
     n_steps: int = Field(default=50, ge=2)
-    escalated_n_steps: int = Field(default=200, ge=2)
+    # Deterministic escalation (ADR-013 amendment 1): instances still failing completeness
+    # are re-integrated from scratch at each level in turn (50 -> 200 -> 1,000).
+    escalation_steps: tuple[int, ...] = (200, 1000)
     integration: Literal["gausslegendre"] = "gausslegendre"
     abs_tolerance: float = Field(default=1e-3, gt=0)
     rel_tolerance: float = Field(default=0.01, gt=0)

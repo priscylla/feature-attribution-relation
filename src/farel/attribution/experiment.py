@@ -10,11 +10,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from farel.attribution.methods import AttributionContext, run_adapter
 from farel.attribution.specs import STOCHASTIC
 from farel.attribution.stability import calibrate, stability_summary
 from farel.attribution.stage import (
     ATTR_STAGE,
+    attribute_instances,
     attribute_run,
     float64_check,
     instance_seeds,
@@ -101,13 +101,16 @@ def stability_check_fn(cfg: ExperimentConfig, store: ArtifactStore, runs: pd.Dat
             split_id = store.marker("prepared", r.prepared_id)["parents"][1]
             _, subset, X, train_X = subset_inputs(store, r.prepared_id, r.eval_set_id)
             step = load_selection(store, r.selection_id)["primary"]["step"]
-            ctx = AttributionContext(model=target_model(store, r.run_id, step, settings.target),
-                                     background=load_background(store, r.background_id),
-                                     reference=np.zeros(X.shape[1]), train_X=train_X)
-            a = run_adapter(spec, ctx, X, instance_seeds(settings, split_id, spec.method,
-                                                         subset, "primary")).attributions
-            b = run_adapter(spec, ctx, X, instance_seeds(settings, split_id, spec.method,
-                                                         subset, "repeat")).attributions
+            base = target_model(store, r.run_id, step, "logit")
+            bg = load_background(store, r.background_id)
+
+            def attrs(stream: str, base=base, bg=bg, X=X, train_X=train_X,
+                      split_id=split_id, subset=subset) -> np.ndarray:
+                seeds = instance_seeds(settings, split_id, spec.method, subset, stream)
+                return attribute_instances(spec, base, settings.target, X, seeds, bg,
+                                           np.zeros(X.shape[1]), train_X)[0].attributions
+
+            a, b = attrs("primary"), attrs("repeat")
             s = stability_summary(a, b, settings.stability.threshold)
             out.append({"dataset_key": r.dataset_key, "model": r.model, "seed": r.seed,
                         "step": step, **s})

@@ -1,7 +1,8 @@
 """Method adapters (ADR-010, ADR-013): one registered adapter per method.
 
 Every adapter receives a float64 model whose single output is the attribution target
-(the positive-class logit, or p1 for the probability sensitivity), a batch of
+(the positive-class logit, or the probability output for the sensitivity analysis: p1, or
+p1 - 1 = -sigmoid(-z) for instances with z > 0; see ``farel.attribution.stage``), a batch of
 instances, the shared background, and one seed per instance (common random numbers:
 the seed depends on the split, method and instance only). It returns signed
 attributions (n, d), towards the positive class, and per-instance diagnostics.
@@ -113,13 +114,15 @@ def integrated_gradients(spec: IntegratedGradientsSpec, ctx, X, seeds) -> Attrib
     span = np.abs(_target_delta(ctx, X, ctx.reference))
     tol = np.maximum(spec.abs_tolerance, spec.rel_tolerance * span)
     steps = np.full(len(X), spec.n_steps, dtype=np.int32)
-    bad = np.abs(d) > tol
-    if bad.any():  # deterministic escalation for the failing instances only
+    for n_steps in spec.escalation_steps:  # deterministic escalation, failing instances only
+        bad = np.abs(d) > tol
+        if not bad.any():
+            break
         a2, d2 = ig.attribute(_t(X[bad]), baselines=base[torch.as_tensor(bad)], target=0,
-                              n_steps=spec.escalated_n_steps, method=spec.integration,
+                              n_steps=n_steps, method=spec.integration,
                               return_convergence_delta=True)
         a[bad], d[bad] = _np(a2), _np(d2)
-        steps[bad] = spec.escalated_n_steps
+        steps[bad] = n_steps
     return AttributionResult(a, {"completeness_gap": np.abs(d), "completeness_tolerance": tol,
                                  "completeness_flag": np.abs(d) > tol, "ig_steps": steps})
 
