@@ -57,14 +57,20 @@ def attribute_experiment(
     labelled_only: bool = False,
     methods: list[str] | None = None,
     progress: Callable[[str], None] | None = None,
+    datasets: list[str] | None = None,
 ) -> pd.DataFrame:
-    """Attributions for every run x method; ``labelled_only`` = the four labelled checkpoints."""
+    """Attributions for every run x method; ``labelled_only`` = the four labelled checkpoints.
+
+    ``methods`` / ``datasets`` restrict the work (e.g. to run processes in parallel).
+    """
     log = progress or (lambda _m: None)
     settings = cfg.attribution if target is None else cfg.attribution.model_copy(
         update={"target": target})
     runs = _runs(cfg, store, cache, overrides, rules)
     rows = []
     for r in runs.itertuples():
+        if datasets and r.dataset_key not in datasets:
+            continue
         info = load_run_info(store, r.run_id)
         sel = load_selection(store, r.selection_id)
         steps = (labelled_steps(store, r.run_id, r.selection_id) if labelled_only else

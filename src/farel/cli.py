@@ -360,7 +360,7 @@ def _cmd_attribute_run(args: argparse.Namespace) -> int:
     cfg, store, cache, overrides, rules = _experiment_inputs(args)
     rows = attribute_experiment(cfg, store, cache, overrides, rules, target=args.target,
                                 labelled_only=args.labelled_only, methods=args.methods,
-                                progress=print)
+                                progress=print, datasets=args.datasets)
     print(f"{len(rows)} attribution artifacts ({int(rows.created.sum())} new)")
     return 0
 
@@ -546,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
     at_run.add_argument("--labelled-only", action="store_true",
                         help="only the four labelled checkpoints (sensitivity analyses)")
     at_run.add_argument("--methods", nargs="*", default=None)
+    at_run.add_argument("--datasets", nargs="*", default=None, help="dataset keys")
     at_run.set_defaults(func=_cmd_attribute_run)
     at_st = attribute.add_parser("stability", help="pre-registered stability / escalation")
     _exp_args(at_st)
