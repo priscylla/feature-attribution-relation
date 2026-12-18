@@ -79,10 +79,11 @@ def attribute_experiment(
         for spec in settings.methods:
             if methods and spec.method not in methods:
                 continue
-            existed = len(store.list_ids(ATTR_STAGE))
+            # Membership, not a count: other processes may add artifacts concurrently.
+            existed = set(store.list_ids(ATTR_STAGE))
             aid = attribute_run(store, r.run_id, r.prepared_id, r.eval_set_id, r.background_id,
                                 spec, settings, steps)
-            created = len(store.list_ids(ATTR_STAGE)) > existed
+            created = aid not in existed
             log(f"{'attributed' if created else 'reused    '} {aid}")
             rows.append({"dataset_key": r.dataset_key, "model": r.model, "seed": r.seed,
                          "run_id": r.run_id, "method": spec.method, "target": settings.target,
