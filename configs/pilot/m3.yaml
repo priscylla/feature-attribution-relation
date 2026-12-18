@@ -32,5 +32,25 @@ evaluation:
   bootstrap_level: 0.95
   bootstrap_seed: 0
   min_subgroup: 30
-# Independent of the training schedule; consumed in M5 (not used in M3).
+# Attribution (M5, ADR-013): ten methods, positive-class logit, shared background of 100
+# training instances, all 30 checkpoints (attribution_checkpoints: all), float64.
+attribution:
+  target: logit
+  precision: float64
+  background: {size: 100, source: train, sampling: uniform_without_replacement, seed: 0}
+  methods:
+    - {method: saliency}
+    - {method: input_x_gradient}
+    - {method: integrated_gradients, n_steps: 50, escalated_n_steps: 200, abs_tolerance: 1.0e-3, rel_tolerance: 0.01}
+    - {method: smoothgrad, noise_sd: 0.5, n_samples: 50}
+    - {method: gradient_shap, n_samples: 1000, noise_sd: 0.0}
+    - {method: deeplift, rule: rescale}
+    - {method: feature_ablation}
+    - {method: deep_shap}
+    - {method: kernel_shap, n_samples: null, sample_multiplier: 1, link: identity, l1_reg: false}
+    - {method: lime, n_samples: 5000, discretize_continuous: false, feature_selection: none, sample_around_instance: true, kernel_width_factor: 0.75, ridge_alpha: 1.0}
+  stability: {threshold: 0.95, checkpoint: primary, escalation_factor: 4, max_escalations: 2}
+  float64_tolerance: 1.0e-4
+  seed: 0
+# Attribution checkpoints, independent of the training schedule (M5: all 30).
 attribution_checkpoints: {kind: all}

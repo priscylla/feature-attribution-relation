@@ -12,6 +12,7 @@
     farel runs check-repro --config FILE [--sample K]
     farel evaluate run    --config FILE
     farel evaluate report --config FILE --out DIR
+    farel attribute run | stability | check-float64 | report --config FILE
     farel store verify    [--store artifacts] [--stage STAGE ...]
 """
 
@@ -353,6 +354,66 @@ def _cmd_evaluate_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_attribute_run(args: argparse.Namespace) -> int:
+    from farel.attribution.experiment import attribute_experiment
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    rows = attribute_experiment(cfg, store, cache, overrides, rules, target=args.target,
+                                labelled_only=args.labelled_only, methods=args.methods,
+                                progress=print)
+    print(f"{len(rows)} attribution artifacts ({int(rows.created.sum())} new)")
+    return 0
+
+
+def _cmd_attribute_stability(args: argparse.Namespace) -> int:
+    import json
+
+    from farel.attribution.experiment import calibrate_budgets
+    from farel.hashing import to_jsonable
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    results = calibrate_budgets(cfg, store, cache, overrides, rules, progress=print)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(to_jsonable(results), indent=2, allow_nan=True) + "\n")
+    for r in results:
+        print(r["method"], "converged" if r["converged"] else "NOT CONVERGED",
+              "frozen:", r["frozen_spec"].model_dump())
+    return 0
+
+
+def _cmd_attribute_check_float64(args: argparse.Namespace) -> int:
+    from farel.attribution.experiment import float64_checks
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    table = float64_checks(cfg, store, cache, overrides, rules)
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        table.to_csv(args.out, index=False)
+    print(table.groupby(["dataset_key", "model"])[["max_abs_diff", "max_rel_diff",
+                                                   "n_sign_changes"]].max().to_string())
+    bad = int((~table["pass"]).sum())
+    print(f"{len(table)} checkpoints checked; {bad} above tolerance")
+    return 1 if bad else 0
+
+
+def _cmd_attribute_report(args: argparse.Namespace) -> int:
+    from farel.attribution.experiment import attribute_experiment, attribution_report
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    rows = attribute_experiment(cfg, store, cache, overrides, rules, target=args.target,
+                                labelled_only=args.labelled_only)
+    if rows.created.any():
+        print("warning: some attributions were computed now (they were missing)")
+    tables = attribution_report(store, rows)
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, df in tables.items():
+        df.to_csv(out / f"{name}.csv", index=False)
+    print(tables["summary"].groupby("method")[["runtime_s", "mb"]].sum().to_string())
+    return 0
+
+
 def _cmd_store_verify(args: argparse.Namespace) -> int:
     from farel.storage import ArtifactStore
 
@@ -477,6 +538,29 @@ def main(argv: list[str] | None = None) -> int:
     _exp_args(ev_rep)
     ev_rep.add_argument("--out", required=True)
     ev_rep.set_defaults(func=_cmd_evaluate_report)
+
+    attribute = sub.add_parser("attribute").add_subparsers(dest="command", required=True)
+    at_run = attribute.add_parser("run", help="attributions for every run x method (M5)")
+    _exp_args(at_run)
+    at_run.add_argument("--target", choices=["logit", "probability"], default=None)
+    at_run.add_argument("--labelled-only", action="store_true",
+                        help="only the four labelled checkpoints (sensitivity analyses)")
+    at_run.add_argument("--methods", nargs="*", default=None)
+    at_run.set_defaults(func=_cmd_attribute_run)
+    at_st = attribute.add_parser("stability", help="pre-registered stability / escalation")
+    _exp_args(at_st)
+    at_st.add_argument("--out", required=True, help="JSON results")
+    at_st.set_defaults(func=_cmd_attribute_stability)
+    at_f = attribute.add_parser("check-float64", help="float64 conversion vs stored logits")
+    _exp_args(at_f)
+    at_f.add_argument("--out", default=None)
+    at_f.set_defaults(func=_cmd_attribute_check_float64)
+    at_rep = attribute.add_parser("report", help="runtime, storage, numerical diagnostics")
+    _exp_args(at_rep)
+    at_rep.add_argument("--out", required=True)
+    at_rep.add_argument("--target", choices=["logit", "probability"], default=None)
+    at_rep.add_argument("--labelled-only", action="store_true")
+    at_rep.set_defaults(func=_cmd_attribute_report)
 
     store = sub.add_parser("store").add_subparsers(dest="command", required=True)
     verify = store.add_parser("verify", help="recompute SHA-256 of every artifact file")

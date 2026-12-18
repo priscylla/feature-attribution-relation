@@ -44,6 +44,12 @@ uv run farel runs check-repro --config configs/pilot/m3.yaml
 uv run farel evaluate run --config configs/pilot/m3.yaml
 uv run farel evaluate report --config configs/pilot/m3.yaml --out reports/generated/m4-pilot
 
+# M5: attributions (ten methods, all checkpoints); stability calibration; float64 check
+uv run farel attribute stability --config configs/pilot/m3.yaml --out reports/generated/m5-stability.json
+uv run farel attribute check-float64 --config configs/pilot/m3.yaml
+uv run farel attribute run --config configs/pilot/m3.yaml
+uv run farel attribute report --config configs/pilot/m3.yaml --out reports/generated/m5-pilot
+
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
 
@@ -63,6 +69,7 @@ src/farel/
   evaluation/    evaluation stage: metrics, calibration, bootstrap, instance quantities,
                  subgroups, regimes (M4)
   analysis/      rank associations, hierarchical aggregation, family-level inference
+  attribution/   ten attribution methods, shared backgrounds, stability calibration (M5)
 configs/         benchmark/ (benchmark manifest), datasets/ (discovery pool, TabZilla list, feature
                  overrides, dataset rules, reviewed decisions), pilot/ (data, M3 pilot), probe/, smoke/
 docs/            research-plan.md, decisions/ (ADRs), datasets/ (inventory snapshots and reviews)

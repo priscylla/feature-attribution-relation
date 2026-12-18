@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 from pydantic import Field, model_validator
 
+from farel.attribution.specs import AttributionSettings
 from farel.config import load_config
 from farel.config.base import FrozenConfig
 from farel.data.feature_types import FeatureOverrides
@@ -43,6 +44,7 @@ class ExperimentConfig(FrozenConfig):
     seeds: tuple[int, ...] = Field(min_length=1)
     selection: CheckpointSelectionRule = CheckpointSelectionRule()
     evaluation: EvaluationConfig = EvaluationConfig()
+    attribution: AttributionSettings = AttributionSettings()
     attribution_checkpoints: AttributionCheckpointSchedule = AttributionCheckpointSchedule()
 
     @model_validator(mode="after")

@@ -1,0 +1,149 @@
+# ADR-013: Feature-attribution generation (M5)
+
+- Status: Accepted. The SmoothGrad noise scale and the frozen budgets are confirmed by the protocols below; outcomes are recorded in [docs/pilot/m5-pilot.md](../pilot/m5-pilot.md).
+- Date: 2026-12-17
+- Decided by: project lead. The [M5 proposal](../proposals/m5-attribution.md) (A1–A14) was approved with the clarifications below. Implementation choices are routine and documented here.
+
+**This ADR was written and committed before any pilot attribution was generated.** The stability criterion and the escalation protocol are pre-registered.
+
+## Approved configuration
+
+**Target:**
+- The **positive-class logit** z, for all ten methods (primary).
+- The sensitivity analysis uses the **positive-class probability p1 = σ(z)**, not the maximum predicted-class probability. It covers the three pilot datasets at the four labelled checkpoints.
+
+**Signed attributions** towards the positive class:
+- Saliency with `abs=False`.
+- SmoothGrad as the mean of **signed** gradients (`nt_type="smoothgrad"`, `abs=False`).
+- LIME coefficients from `local_exp[1]` in regression mode (key 0 holds the negation).
+- SHAP values of the single output.
+- True-class attributions are derived as (2y − 1) × attribution; this is exact for both targets.
+
+**Reference:** IG, DeepLIFT and Feature Ablation use the training mean, which is the zero vector in standardised space.
+
+**Shared background:** 100 training instances per split, drawn uniformly without replacement (seed derived from the split). The same background serves GradientSHAP, DeepSHAP and KernelSHAP for every run, checkpoint and model. Unavoidable differences:
+- GradientSHAP samples from the background (Monte Carlo);
+- LIME uses training-partition statistics instead of a background;
+- the single-reference methods use the training mean.
+
+**Method settings:**
+
+| Method | Setting |
+|---|---|
+| Integrated Gradients | 50 Gauss–Legendre steps. An instance is recomputed with 200 steps if \|δ\| > max(1e-3, 0.01·\|z(x) − z(0)\|). Remaining failures are flagged. |
+| SmoothGrad | Gaussian noise (SD in standardised units, fixed by the noise evaluation below); 50 samples |
+| GradientSHAP | 1,000 samples; α ~ U(0, 1); baselines from the background; no added noise |
+| DeepLIFT | Rescale rule, reference 0 |
+| Feature Ablation | Single-feature replacement by the reference |
+| DeepSHAP | `shap.DeepExplainer` with the background; additivity checked by us (not raised) |
+| KernelSHAP | 2d + 2,048 coalition samples; **`link="identity"`**; **`l1_reg=False`** (automatic feature selection disabled); interventional filling from the background |
+| LIME | See below |
+
+**LIME configuration (documented explicitly):**
+- `LimeTabularExplainer(mode="regression")` on the target;
+- `discretize_continuous=False` (no discretisation);
+- `feature_selection="none"` and `num_features=d` (all features; no automatic selection);
+- perturbations: `sample_around_instance=True`, Gaussian around the instance with the training-partition SD per feature;
+- kernel: exponential with LIME's square-root form, weight = sqrt(exp(−dist² / w²)), where dist is the Euclidean distance in training-standardised space and w = 0.75·√d;
+- surrogate: scikit-learn `Ridge(alpha=1.0, fit_intercept=True)` on the standardised perturbations (LIME's default regularisation, made explicit);
+- 5,000 samples; `random_state` set per instance;
+- the surrogate R² and intercept are recorded.
+
+**Precision:**
+- Checkpoints are cast to float64 for attribution; attributions are stored in float64.
+- **Float64 check (no retraining):** for every attributed checkpoint, the float64 model's logits over all prepared instances are compared with the stored float32 logits. The check passes if max |z64 − z32| / max(1, |z32|) ≤ 1e-4. Sign changes at z = 0 are counted.
+
+**Checkpoints:** all 30 stored checkpoints.
+
+## Completeness and additivity diagnostics: only where theoretically applicable
+
+| Method | Property checked | Tolerance |
+|---|---|---|
+| Integrated Gradients | Σ attr = z(x) − z(0) (exact in the limit; quadrature error) | max(1e-3, 1%·\|Δz\|), with escalation |
+| DeepLIFT | Summation-to-delta, Σ attr = z(x) − z(0) (exact) | max(1e-6, 1e-6·\|Δz\|) |
+| DeepSHAP | Σ attr = z(x) − mean_b z(b) (exact) | max(1e-6, 1e-6·\|z(x)\|) |
+| KernelSHAP | Efficiency, Σ attr = z(x) − mean_b z(b) (enforced by the estimator) | same |
+| GradientSHAP | Completeness only in expectation | Gap recorded descriptively, **never flagged** |
+| Saliency, SmoothGrad, Input × Gradient, Feature Ablation, LIME | No completeness property | Not applied |
+
+**Failures are recorded and flagged, never excluded or corrected.**
+
+## Pre-registered within-method stability criterion
+
+This applies to the stochastic methods: SmoothGrad, GradientSHAP, KernelSHAP and LIME.
+
+| Element | Definition |
+|---|---|
+| **Statistic** | For each explanation-subset instance, the signed attribution vector computed with the primary and with an independent "repeat" random stream; Spearman's ρ between the two vectors. |
+| **Ties** | Average ranks. |
+| **Identical vectors** | Bitwise identical vectors, including two all-zero vectors, score 1 (status `identical`). |
+| **Undefined** | A constant but non-identical vector makes ρ undefined. It is scored −1 (status `undefined_constant`): a conservative failure, never 0 and never dropped. |
+| **Aggregation** | Median over the explanation subset of one run, at its **primary checkpoint**. The 10th percentile, the minimum and the counts of identical and undefined instances are reported. |
+| **Pass** | The median is ≥ **0.95** for **every** pilot run (3 datasets × 2 models × 3 seeds). |
+| **Failure policy (deterministic escalation)** | Level 0 is the approved budget. If any pilot run fails, the method's budget is multiplied by **4** and all pilot runs are re-checked, at most **2** escalations (×16): SmoothGrad 50 → 200 → 800; GradientSHAP 1,000 → 4,000 → 16,000; KernelSHAP (2d + 2,048) × {1, 4, 16}; LIME 5,000 → 20,000 → 80,000. The first level at which all runs pass is frozen for the benchmark. If level 2 still fails, the level-2 budget is kept, the failure is recorded and reported to the project lead, and **no result is excluded or corrected**. |
+| **Independence from outcomes** | The criterion uses only a method's agreement with itself under different random streams. No between-method agreement or performance relationship is computed. |
+
+## SmoothGrad noise scale (evaluated before the pilot attributions)
+
+The candidate noise SDs are 0.1, 0.25 and 0.5 (standardised units). They are evaluated on training-derived inputs (training-partition instances and the pilot models, at the primary checkpoints) using **methodological and numerical criteria only**:
+- σ as a fraction of each feature's training range (Smilkov et al. recommend 10–20% of the input range);
+- the share of perturbed points outside the training range of at least one feature;
+- within-method stability at 50 samples.
+
+Between-method agreement is not used. The recommendation and the evidence are recorded in [docs/pilot/m5-pilot.md](../pilot/m5-pilot.md). If the recommended value differs from the approved 0.5, it is presented to the project lead before being frozen.
+
+## Reproducibility and seeds
+
+- **Common random numbers:** stochastic methods derive one seed per (root seed, split, method, instance, stream). The seed is independent of the run, model, checkpoint and target, so every model state sees the same perturbations for an instance.
+- **Library RNGs:**
+  - Captum's stochastic methods run under a forked torch RNG and a saved/restored NumPy global RNG, both seeded per instance (GradientSHAP draws baselines and α from NumPy);
+  - SHAP's `KernelExplainer` uses NumPy's global RNG, seeded per instance and restored;
+  - LIME gets a per-instance `RandomState`.
+
+  For small d, where all 2^d coalitions fit in the budget, KernelSHAP enumerates them exactly and is deterministic.
+- **Execution:** deterministic torch algorithms; one thread; float64.
+- **Versions:** captum 0.9.0, shap 0.54.1 and lime 0.2.0.1, exactly pinned (`pyproject.toml`, `uv.lock`) and recorded in every marker. Library warnings are stored in the artifact metadata.
+
+## Method families (for M6)
+
+| Family | Methods |
+|---|---|
+| Gradient sensitivity | Saliency, SmoothGrad |
+| Reference-based contribution | Input × Gradient, Integrated Gradients, DeepLIFT |
+| Shapley estimators (shared background) | GradientSHAP, DeepSHAP, KernelSHAP |
+| **Other model-agnostic methods** (renamed; KernelSHAP is also model-agnostic) | Feature Ablation, LIME |
+
+The mathematical relations are documented in the M5 proposal, §A13. The primary agreement aggregation is fixed in M6.
+
+## Implementation (routine choices)
+
+**Package `farel.attribution`:**
+- `specs` (configurations, families, applicability tables);
+- `methods` (ten registered adapters);
+- `stage` (stages `backgrounds` and `attributions`, float64 check, seeds, true-class derivation);
+- `stability` (criterion and escalation);
+- `experiment` (driver, calibration, checks, report).
+
+**Stages:**
+- `backgrounds`: version 1, parent prepared data.
+- `attributions`: version 1, parents run, eval set and background; one artifact per (run, method, configuration, target, checkpoints). Files: wide Parquet (one row per step × instance, one float64 column per effective feature), per-instance diagnostics, per-checkpoint model checks, and `method.json`.
+
+**Commands:** `farel attribute run | stability | check-float64 | report` (none of them trains).
+
+**Validation tests:**
+- closed forms for all ten methods on logistic regression;
+- DeepSHAP equal to Captum DeepLiftShap (≤ 1e-10);
+- KernelSHAP equal to exact interventional Shapley values for d = 5 (≤ 1e-6);
+- the signed Saliency and LIME-key conventions;
+- determinism and seed sensitivity;
+- common random numbers;
+- hooks leave models unchanged;
+- the probability target is a positive rescaling of Saliency;
+- diagnostics only where applicable;
+- IG escalation;
+- the stability rules and the escalation protocol;
+- stage completeness, caching and bitwise reproducibility.
+
+## Scope guardrails
+
+No between-method agreement is computed in M5, and there is no feature-level analysis and no faithfulness or robustness experiment. Configurations are not chosen for any expected performance–agreement relationship.
