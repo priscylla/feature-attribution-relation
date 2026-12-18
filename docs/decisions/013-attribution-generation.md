@@ -224,3 +224,14 @@ The completeness gaps and tolerances are unchanged. The translation changes only
 ### A1.3 Unchanged
 
 All ten methods, all 30 checkpoints, the frozen sampling budgets, the background and reference, the common random numbers, and the stability criterion and its diagnostics (including the lower-tail statistics) are unchanged. No between-method agreement is computed.
+
+### A1.4 Outcomes on the pilot (2026-12-18)
+
+Details are in [m5-pilot.md §9](../pilot/m5-pilot.md).
+
+- **Probability target:** zero vectors at z > 36.74 fell from 254 to **0**. Saliency's common factor is accurate to ≤ 1.1e-10 relative at every z (version 1: up to 0.79, and 1 where the vector was zero). Five zero vectors remain, from two qsar MLP instances at z = −757 and −802, below the float64 underflow limit. LIME R² is unchanged, and DeepLIFT, DeepSHAP and KernelSHAP have no completeness flags.
+- **Integrated Gradients:**
+  - MLP residual flags: 2.05% → **0.29%** for the logit target, and 429 → 39 for the probability target.
+  - The third level costs about +0.3–0.4 CPU-hours on the benchmark.
+  - On the pre-registered sample, the attribution vectors at 200 and 1,000 steps agree closely: Spearman ≥ 0.988, and relative L2 distance to the 4,000-step reference ≤ 1.1% at 200 steps and ≤ 0.15% at 1,000 (random sample).
+- **Artifacts:** the 18 IG logit artifacts and 180 probability artifacts were regenerated; the 162 other logit artifacts were reused unchanged. The superseded version-1 artifacts (18 IG logit, 180 probability) remain in the store, unreachable from the current configuration, and nothing has been deleted.

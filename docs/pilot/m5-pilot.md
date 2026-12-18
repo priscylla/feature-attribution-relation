@@ -1,4 +1,10 @@
-# M5 pilot: attribution generation (2026-12-17)
+# M5 pilot: attribution generation (2026-12-17; corrections 2026-12-18)
+
+> **Update, 2026-12-18.** The project lead approved two numerical corrections ([ADR-013 amendment 1](../decisions/013-attribution-generation.md)):
+> - a translated probability output for confident positive predictions;
+> - a third Integrated Gradients escalation level (1,000 steps).
+>
+> §2.1 (IG flags) and §3 (probability target) below report the **original (version-1) results that motivated the corrections**. The corrected results are in **§9**, and the decisions taken are in §7.
 
 **Scope.** This validates the M5 implementation ([ADR-013](../decisions/013-attribution-generation.md)) on the **three approved pilot datasets**: MagicTelescope (openml-1120, d = 10), qsar-biodeg (openml-1494, d = 41) and spambase (openml-44, d = 57). It covers 18 runs (logistic regression and the MLP × seeds 0–2), ten methods and all 30 checkpoints, with the positive-class logit as the target. The probability-target sensitivity analysis covers the four labelled checkpoints.
 
@@ -232,7 +238,13 @@ Using the earlier probe's KernelSHAP figure at d = 500 (0.68 s rather than 0.28 
 
 Neither change touches the computation. The bitwise reproducibility check (§4), run at the clean commit `4254b1c`, reproduces every artifact in both groups.
 
-## 7. Open decisions (for the project lead; no change made)
+## 7. Decisions after the pilot
+
+The project lead decided on 2026-12-18:
+- **item 1:** the translated output, a refinement of option (b) applied to all ten methods;
+- **item 2:** the third IG level of 1,000 steps.
+
+Both are implemented and validated (§9). The options as originally presented are kept below for the record.
 
 1. **Saturated probability-target attributions (§3.2).** The options:
    - **(a)** Keep as is. M6 treats zero and constant vectors under an explicit rule.
@@ -256,7 +268,8 @@ Neither change touches the computation. The bitwise reproducibility check (§4),
 - One platform (macOS, Apple silicon). Cross-platform bitwise reproducibility is not established.
 - Timings were taken under contention on a laptop; HPC throughput may differ.
 - KernelSHAP is exact by enumeration for small d (Magic), so its stochastic behaviour is only exercised for d ≥ 41.
-- The IG residual flags (§2.1) and the SmoothGrad Magic MLP tail (§1.3) are recorded and not corrected.
+- The residual IG flags after the third level (§9.2: 0.29% of MLP instance-checkpoints, logit) and the SmoothGrad Magic MLP tail (§1.3) are recorded and not corrected.
+- Probability target: σ(−|z|) underflows for |z| ≳ 745 in float64, so attributions are zero there for either class. In the pilot this affects 2 qsar MLP instances (z = −757 and −802). Attributions of confidently classified instances are genuinely tiny (∝ e^{−|z|}); they are now accurate, but they remain small (§9.1).
 - The SmoothGrad noise evaluation used the three pilot datasets. Out-of-range rates are uninformative for zero-inflated features.
 
 Raw outputs (uncommitted, `reports/generated/`):
@@ -268,4 +281,89 @@ Raw outputs (uncommitted, `reports/generated/`):
 - `m5-closed-form.csv`;
 - `m5-repro.csv` and `m5-repro-probability.csv`;
 - `m5-prob-degeneracy.csv` and `m5-prob-saliency-factor.csv`;
+- after the corrections: `m5-pilot-v2/`, `m5-pilot-probability-v2/`, `m5-translation-validation.csv`, `m5-ig-convergence.csv`, `m5-prob-v2-degeneracy.csv` and `m5-repro-v2.csv`;
 - the generation logs.
+
+## 9. Numerical corrections (ADR-013 amendment 1, 2026-12-18)
+
+**Order of work:**
+1. The code and the synthetic validation tests, together with the amendment and the IG convergence sample, were committed in `9817876` before any corrected pilot artifact was generated.
+2. The pilot config followed in `6df49f6`.
+3. The corrected artifacts were generated at `6df49f6`. The 18 IG logit artifacts and 126 probability artifacts record a clean tree. The other 54 probability artifacts record a dirty tree: the only uncommitted change was a new documentation file (the M6 proposal), which does not touch the computation, and §9.3 reproduces them bitwise.
+
+### 9.1 Probability target: translated output
+
+**Synthetic validation**, done first; see the ADR amendment for the full table. All ten methods are translation-invariant to ≤ 2e-15 relative. At saturation, the translated output matches the stable closed forms to ≤ 8e-15 and has the expected signs; completeness holds. DeepExplainer raises no new warnings, and the logit-target stage digest is unchanged.
+
+**Pilot: the 180 probability artifacts regenerated** (labelled checkpoints):
+
+| Zero vectors | Version 1 (plain p₁) | Version 2 (translated) |
+|---|---|---|
+| Saliency, MLP | 249 | **2** |
+| Input × Gradient, MLP | 249 | **2** |
+| Feature Ablation, MLP | 84 | **0** |
+| SmoothGrad, MLP | 15 | **1** |
+| Logistic (Saliency, Input × Gradient, SmoothGrad) | 7 / 7 / 5 | **0** |
+| All other methods | 0 | 0 |
+
+- **Remaining zero vectors:** the five remaining zero vectors come from two qsar MLP instances at step 10,000 with z = −757 and −802. That is beyond the float64 underflow of σ (|z| ≳ 745): the documented, now class-symmetric limit.
+- **Small but non-zero vectors:** vectors with max |attribution| < 1e-12 remain, in the same counts (e.g. MLP Saliency 1,249). These are genuinely tiny attributions (∝ e^{−|z|}), now computed accurately, not numerical failures.
+
+**Precision**, measured as the relative error of probability-target Saliency against σ(z)σ(−z) × the logit-target Saliency:
+
+| Logit z | Instances | Version 1, median / max | Version 2, median / max |
+|---|---|---|---|
+| ≤ 0 | 9,641 | ≤ 9e-15 / 1.2e-10 | unchanged (same representation) |
+| 0–15 | 9,457 | 1.8e-15 / 4.5e-10 | 3.7e-16 / 7.8e-12 |
+| 15–30 | 335 | 7.1e-8 / 5.8e-4 | 1.1e-14 / 1.1e-12 |
+| 30–36.74 | 111 | 1.1e-2 / 0.79 | 8.8e-15 / 1.1e-11 |
+| > 36.74 | 254 | 1 / 1 (zero vectors) | 1.0e-14 / 2.6e-12 |
+
+**Other diagnostics (version 2):**
+- DeepLIFT, DeepSHAP and KernelSHAP: 0 completeness flags.
+- IG: 39 residual MLP flags of 10,188 (0.38%; version 1: 429).
+- LIME surrogate R²: identical to version 1, as invariance predicts (the per-checkpoint median is 0.70–0.92 for logistic regression and 0.18–0.66 for the MLP).
+- Float64 check: passes in all artifacts.
+- Runtime: 0.54 CPU-hours for the 180 artifacts.
+
+### 9.2 Integrated Gradients: escalation 50 → 200 → 1,000
+
+**Logit target, all 18 IG artifacts regenerated** (the other 162 logit artifacts were reused unchanged):
+
+| | Version 1 (50 → 200) | Version 2 (50 → 200 → 1,000) |
+|---|---|---|
+| Residual flags, MLP | 2,235 / 108,990 (2.05%) | **319 / 108,990 (0.29%)**: Magic 157, qsar 67, spambase 95 |
+| Residual flags, logistic | 0 | 0 |
+| Instance-checkpoints at 1,000 steps | – | 2,235 (exactly the version-1 residuals, as designed) |
+
+**Cost:**
+- Regenerating the 18 IG artifacts took 286 s in a single process with no contention.
+- The third level accounts for about 21% of the MLP IG integration work (instance × steps), about 43 s for the pilot.
+- **Benchmark extrapolation:** about +0.3–0.4 CPU-hours.
+
+**Pre-registered convergence comparison** (`m5-ig-convergence.csv`): nine MLP runs, at the primary and final checkpoints, against a 4,000-step Gauss–Legendre reference.
+
+| | Sample A: random, 50 per run (n = 900) | Sample B: flagged after 200 steps in version 1 (n = 392) |
+|---|---|---|
+| Flag rate at 50 / 200 / 1,000 / 4,000 steps | 25% / 7.7% / 1.1% / 0.1% | 100% / 100% / 15% / 2.0% |
+| Relative L2 distance to the reference, 200 steps (median / max) | 0.10% / 1.1% | 0.18% / 2.0% |
+| Same, 1,000 steps (median / max) | 0.02% / 0.15% | 0.03% / 0.23% |
+| Spearman ρ, 200 vs 1,000 steps (median / min) | 1.000 / 0.988 | 1.000 / 0.988 |
+| Sign agreement, 200 vs 1,000 steps (median / min) | 1.00 / 0.90 | 1.00 / 0.90 |
+
+**Interpretation (numerical only):**
+- The completeness gap shrinks roughly in proportion to 1/n. This is consistent with the ReLU network's non-smooth integrand.
+- At 200 steps the attribution vectors are already within about 1% of the reference, so the flags mostly reflect the strict tolerance (1% of |Δz|) rather than large changes in the vectors.
+- The 1,000-step level reduces both the gap and the distance by about 5×.
+- Remaining failures stay flagged.
+
+### 9.3 Caching, integrity and reproducibility after the corrections
+
+| Check | Result |
+|---|---|
+| **Caching** | Re-running `farel attribute run` for the logit target reused 162 artifacts and created only the 18 IG artifacts whose specification changed. The logit and probability reports then reused every artifact. |
+| **Integrity** | `farel store verify`: all 779 artifacts pass with 0 failures. This includes 558 attribution artifacts: 360 current and 198 superseded version-1 artifacts, kept and not deleted. |
+| **Reproducibility, one checkpoint per artifact** | All 198 new artifacts (180 probability, 18 IG logit) were recomputed in a fresh store at a seeded checkpoint. **198 of 198 are bitwise identical**, including the 54 that record a dirty tree. |
+| **Reproducibility, whole artifact** | Saliency, Input × Gradient, IG, DeepLIFT, Feature Ablation and SmoothGrad were recomputed in full (126 artifacts). **The SHA-256 of every file matches.** |
+| **ID determinism** | Recomputed IDs match for all 198, including the probability-representation key |
+| **Tests** | 220 offline tests pass, 18 of them new (translated representation, three-level IG escalation). The stage-digest guard shows the logit-target output unchanged and pins the probability target. |
