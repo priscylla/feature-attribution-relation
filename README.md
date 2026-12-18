@@ -49,6 +49,9 @@ uv run farel attribute stability --config configs/pilot/m3.yaml --out reports/ge
 uv run farel attribute check-float64 --config configs/pilot/m3.yaml
 uv run farel attribute run --config configs/pilot/m3.yaml
 uv run farel attribute report --config configs/pilot/m3.yaml --out reports/generated/m5-pilot
+# probability-target sensitivity (labelled checkpoints only); restrict work for parallel processes
+uv run farel attribute run --config configs/pilot/m3.yaml --target probability --labelled-only
+uv run farel attribute run --config configs/pilot/m3.yaml --datasets openml-44 --methods kernel_shap
 
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```

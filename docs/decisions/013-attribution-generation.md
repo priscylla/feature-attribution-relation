@@ -147,3 +147,15 @@ The mathematical relations are documented in the M5 proposal, §A13. The primary
 ## Scope guardrails
 
 No between-method agreement is computed in M5, and there is no feature-level analysis and no faithfulness or robustness experiment. Configurations are not chosen for any expected performance–agreement relationship.
+
+## Pilot outcomes (addendum, 2026-12-18)
+
+These outcomes were obtained under the protocols above; no decision in this ADR was changed. The evidence is in [docs/pilot/m5-pilot.md](../pilot/m5-pilot.md).
+
+- **Float64 conversion:** 540 checkpoints; 0 above tolerance; largest relative difference 1.4e-5; no sign changes.
+- **SmoothGrad noise:** σ = 0.5 retained. It is the only candidate at 10–20% of the input range, and its stability passes.
+- **Stability:** all four stochastic methods pass at level 0. **The approved budgets are frozen for the benchmark.**
+- **Stress test (d = 500):** KernelSHAP 0.28 s per instance and 3.5 GB peak per process; every other method ≤ 0.6 GB.
+- **Completeness:** DeepLIFT, DeepSHAP and KernelSHAP are within tolerance everywhere. Integrated Gradients keeps 2,235 residual MLP flags (1.1–3.0% of instance-checkpoints) after escalation to 200 steps; they are recorded, not excluded.
+- **Probability target:** in float64, attributions collapse to exactly zero for confident *positive* predictions (z > 36.74) for Saliency, Input × Gradient, Feature Ablation and SmoothGrad. How to handle this is an open decision for the project lead.
+- **Benchmark estimate:** about 72 CPU-hours (conservative; range 40–90) and 12–14 GB.
