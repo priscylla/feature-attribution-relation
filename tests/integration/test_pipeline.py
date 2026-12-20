@@ -168,8 +168,9 @@ def test_keep_going_blocks_only_dependants(exp, tmp_path, monkeypatch):
     blocked = rep.final[rep.final.status == "blocked"]
     assert set(blocked.stage) == {"attribute", "vector_diagnostics", "agreements",
                                   "analysis_runs"}
-    assert (rep.final[rep.final.stage == "analysis"].status == "unresolved").all()
+    assert (rep.final[rep.final.stage == "analysis"].status == "unresolved_blocked").all()
     assert not rep.selection_complete and not rep.experiment_complete
+    assert rep.shard_state == "failed" and rep.exit_code == 1
     # every other attribution was produced
     assert len(ArtifactStore(store).list_ids("attributions")) == len(ref_attr) - 1
 
@@ -186,9 +187,11 @@ def test_partial_experiment_is_refused_or_flagged(exp, tmp_path):
     rep = run(context(exp["config"], part), sel, workers=0)
     assert not rep.experiment_complete
     an = rep.final[rep.final.stage == "analysis"].iloc[0]
-    assert an.status == "unresolved" and "per-run analyses missing" in an.reason
+    assert an.status == "unresolved_blocked" and "per-run analyses missing" in an.reason
+    assert rep.exit_code == 1
     rep2 = run(context(exp["config"], part), sel, workers=0, allow_partial=True)
     assert rep2.analysis_id is not None and not rep2.experiment_complete
+    assert rep2.exit_code == 0 and rep2.shard_state == "complete"
     assert rep2.analysis_id != exp["report"].analysis_id
     meta = load_analysis_meta(ArtifactStore(part), rep2.analysis_id)
     assert not meta["completeness"]["complete"] and len(meta["completeness"]["missing"]) == 4
@@ -275,3 +278,147 @@ def test_hypotheses_and_estimates_present(exp):
     assert fam["n_families"].max() == 2 if "n_families" in fam else len(fam) > 0
     assert np.isfinite(load_analysis_table(s, exp["report"].analysis_id,
                                            "state_agreement")["mean"]).any()
+
+
+# --------------------------------------------------------------------------- shards (M7 review)
+
+M67 = ("vector_diagnostics", "agreements", ANALYSIS_RUN_STAGE, ANALYSIS_STAGE)  # store
+M67_TASKS = ("vector_diagnostics", "agreements", "analysis_runs", "analysis")  # planner
+# trained runs and backgrounds, but no selections (and hence no evaluations)
+NO_SELECTIONS = ("datasets", "splits", "prepared", "eval_sets", "runs", "backgrounds")
+
+
+def cli_run(config: Path, store: Path, *args: str) -> int:
+    from farel.cli import main
+
+    ctx = context(config, store)
+    return main(["pipeline", "run", "--config", ctx.config, "--store", ctx.store,
+                 "--cache", ctx.cache, "--overrides", ctx.overrides, "--rules", ctx.rules,
+                 "--workers", "0", *args])
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (2, 0, 1)])
+def test_per_stage_shards_any_order_and_final_equivalence(exp, tmp_path, order):
+    store = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store, STAGE_DIRS[:9])  # through attributions
+    for stage in M67_TASKS:
+        codes = [cli_run(exp["config"], store, "--stages", stage, "--shard", f"{i}/3")
+                 for i in order]
+        assert codes == [0, 0, 0], (stage, codes)  # each shard: complete or empty
+    final = run(context(exp["config"], store), workers=0)
+    assert final.results == [] and final.analysis_id == exp["report"].analysis_id
+    assert final.exit_code == 0 and final.shard_state == "complete" and final.experiment_complete
+    assert file_hashes(store, M67) == file_hashes(exp["store"], M67)
+
+
+def test_first_shard_completes_while_others_pending(exp, tmp_path):
+    store = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store, STAGE_DIRS[:9])
+    sel = Selection(stages=("vector_diagnostics",))
+    rep = run(context(exp["config"], store), sel, workers=0, shard=(0, 2))
+    assert rep.exit_code == 0 and rep.shard_state == "complete"
+    assert rep.counts["assigned"] == rep.counts["assigned_cached"] > 0
+    assert not rep.selection_complete  # shard 1 is still pending
+    rep1 = run(context(exp["config"], store), sel, workers=0, shard=(1, 2))
+    assert rep1.exit_code == 0 and rep1.selection_complete
+
+
+def test_empty_shard_is_distinct_from_complete(exp, tmp_path):
+    store = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store, STAGE_DIRS[:-1])  # everything but the analysis
+    owner = shard_of(f"analysis:{exp['report'].analysis_id}", 8)
+    other = (owner + 1) % 8
+    assert cli_run(exp["config"], store, "--stages", "analysis", "--shard", f"{other}/8") == 0
+    rep = run(context(exp["config"], store), Selection(stages=("analysis",)), workers=0,
+              shard=(other, 8))
+    assert rep.shard_state == "empty" and rep.counts["assigned"] == 0
+    assert not rep.selection_complete
+    rep = run(context(exp["config"], store), Selection(stages=("analysis",)), workers=0,
+              shard=(owner, 8))
+    assert rep.shard_state == "complete" and rep.analysis_id == exp["report"].analysis_id
+
+
+def test_unavailable_upstream_is_unresolved_blocked(exp, tmp_path):
+    store = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store, NO_SELECTIONS)
+    code = cli_run(exp["config"], store, "--stages", "attribute")
+    assert code == 1  # probability attributions need the selection, which is not selected
+    rep = run(context(exp["config"], store), Selection(stages=("attribute",)), workers=0)
+    assert rep.shard_state == "failed" and rep.counts["unresolved_blocked"] == 2 * 2 * 10
+    assert rep.counts["unresolved_pending"] == 0
+    blocked = rep.final[rep.final.status == "unresolved_blocked"]
+    assert set(blocked.stage) == {"attribute"} and blocked.reason.str.contains(
+        "select").all()
+    assert len(ArtifactStore(store).list_ids("attributions")) == 2 * 2 * 10  # logit done
+
+
+def test_pending_unresolved_work_is_waiting_not_empty(exp, tmp_path):
+    store = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store, NO_SELECTIONS)
+    ctx = context(exp["config"], store)
+    cfg, st, _c, o, r = ctx.load()
+    sel = Selection(stages=("select", "attribute"))
+    selects = [t.uid for t in build_plan(cfg, st, o, r) if t.stage == "select"]
+    shard = next(i for i in range(4) if any(shard_of(u, 4) != i for u in selects))
+    rep = run(ctx, sel, workers=0, shard=(shard, 4))
+    assert rep.counts["unresolved_pending"] > 0  # their selections belong to other shards
+    assert rep.shard_state == "waiting" and rep.exit_code == 3
+    assert cli_run(exp["config"], store, "--stages", "select", "attribute", "--shard",
+                   f"{shard}/4") == 3
+
+
+def test_shard_failure_and_resumption(exp, tmp_path, monkeypatch):
+    store = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store, STAGE_DIRS[:9])
+    ref = sorted(ArtifactStore(exp["store"]).list_ids("vector_diagnostics"))
+    victim = next(v for v in ref if shard_of(f"vector_diagnostics:{v}", 2) == 0)
+    monkeypatch.setenv(FAIL_ENV, victim)
+    assert cli_run(exp["config"], store, "--stages", "vector_diagnostics", "--shard",
+                   "0/2", "--keep-going") == 1
+    monkeypatch.delenv(FAIL_ENV)
+    assert cli_run(exp["config"], store, "--stages", "vector_diagnostics", "--shard",
+                   "1/2") == 0  # the other shard is unaffected
+    assert cli_run(exp["config"], store, "--stages", "vector_diagnostics", "--shard",
+                   "0/2") == 0  # resumed: only the failed task is redone
+    assert file_hashes(store, ("vector_diagnostics",)) == file_hashes(
+        exp["store"], ("vector_diagnostics",))
+
+
+def _spawn_shard(config: Path, store: Path, *args: str):
+    import subprocess
+    import sys
+
+    ctx = context(config, store)
+    argv = ["pipeline", "run", "--config", ctx.config, "--store", ctx.store, "--cache",
+            ctx.cache, "--overrides", ctx.overrides, "--rules", ctx.rules, "--workers", "0",
+            *args]
+    code = f"import sys; from farel.cli import main; sys.exit(main({argv!r}))"
+    return subprocess.Popen([sys.executable, "-c", code], cwd=REPO,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def test_concurrent_shards_share_one_store(exp, tmp_path):
+    store = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store, STAGE_DIRS[:9])
+    procs = [_spawn_shard(exp["config"], store, "--stages", "vector_diagnostics",
+                          "agreements", "--shard", f"{i}/2") for i in range(2)]
+    codes = [p.wait(timeout=600) for p in procs]
+    assert set(codes) <= {0, 3}  # an agreement may wait on the other shard's diagnostics
+    # resume both until done (waiting shards finish once the other shard has progressed)
+    assert [cli_run(exp["config"], store, "--stages", "vector_diagnostics", "agreements",
+                    "--shard", f"{i}/2") for i in range(2)] == [0, 0]
+    stages = ("vector_diagnostics", "agreements")
+    assert file_hashes(store, stages) == file_hashes(exp["store"], stages)
+    s = ArtifactStore(store)
+    assert all(s.verify(st, i) == [] for st in stages for i in s.list_ids(st))
+    assert stale_temporaries(store) == []
+
+
+def test_concurrent_all_stage_shards_from_scratch(exp, tmp_path):
+    store = tmp_path / "artifacts"
+    procs = [_spawn_shard(exp["config"], store, "--shard", f"{i}/2") for i in range(2)]
+    codes = [p.wait(timeout=900) for p in procs]
+    assert set(codes) <= {0, 3}
+    final = run(context(exp["config"], store), workers=0)
+    assert final.exit_code == 0 and final.analysis_id == exp["report"].analysis_id
+    assert file_hashes(store) == file_hashes(exp["store"])

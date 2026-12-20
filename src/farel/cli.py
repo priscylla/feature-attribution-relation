@@ -559,12 +559,20 @@ def _cmd_pipeline_run(args: argparse.Namespace) -> int:
     counts = rep.final.groupby(["stage", "status"], sort=False).size()
     print(counts.to_string())
     print(f"journal: {rep.journal}")
-    print(f"executed {len(rep.results)} tasks, {len(rep.failed)} failed; selection complete: "
-          f"{rep.selection_complete}; experiment analysis complete: {rep.experiment_complete}"
-          + (f" ({rep.analysis_id})" if rep.analysis_id else ""))
-    if rep.interrupted:
-        return 130
-    return 0 if rep.selection_complete and not rep.failed else 1
+    c = rep.counts
+    shard = f"shard {rep.shard[0]}/{rep.shard[1]}" if rep.shard else "no shard"
+    print(f"executed {len(rep.results)} tasks, {len(rep.failed)} failed")
+    print(f"{shard}: state {rep.shard_state} (assigned {c['assigned']}: cached "
+          f"{c['assigned_cached']}, failed {c['assigned_failed']}, blocked "
+          f"{c['assigned_blocked']}, waiting {c['assigned_waiting']}; unresolved selected work: "
+          f"pending {c['unresolved_pending']}, blocked {c['unresolved_blocked']})")
+    print(f"selection complete: {rep.selection_complete}; experiment complete: "
+          f"{rep.experiment_complete}" + (f" ({rep.analysis_id})" if rep.analysis_id else ""))
+    if rep.analysis_id and not rep.experiment_complete:
+        print("WARNING: PARTIAL EXPERIMENT - the analysis is not a complete experiment and is "
+              "not reportable as confirmatory")
+    print(f"exit code {rep.exit_code}")
+    return rep.exit_code
 
 
 def _cmd_store_verify(args: argparse.Namespace) -> int:
@@ -749,7 +757,10 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--seeds", nargs="*", type=int)
         p.add_argument("--targets", nargs="*", choices=["logit", "probability"])
         p.add_argument("--methods", nargs="*")
-        p.add_argument("--stages", nargs="*", help="stages to execute (default: all)")
+        from farel.pipeline.plan import STAGES
+
+        p.add_argument("--stages", nargs="*", choices=STAGES,
+                       help="stages to execute (default: all)")
         p.add_argument("--allow-partial", action="store_true",
                        help="allow the combined analysis of an incomplete experiment "
                             "(recorded and identified as partial)")
@@ -759,7 +770,10 @@ def main(argv: list[str] | None = None) -> int:
     _pipe_args(pl_plan)
     pl_plan.add_argument("--out", help="write the task list (CSV)")
     pl_plan.set_defaults(func=_cmd_pipeline_plan)
-    pl_run = pipeline.add_parser("run", help="execute the plan end to end (resumable)")
+    pl_run = pipeline.add_parser(
+        "run", help="execute the plan end to end (resumable). Exit codes: 0 assigned work "
+                    "complete (or empty shard), 1 failed or blocked, 3 waiting on work outside "
+                    "the shard or selection, 130 interrupted")
     _pipe_args(pl_run)
     pl_run.add_argument("--workers", type=int, default=1,
                         help="worker processes (0: in-process)")

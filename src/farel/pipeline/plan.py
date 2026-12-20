@@ -11,7 +11,10 @@ that output exists.
 Statuses (``classify``): ``cached`` (complete in the store), ``ready`` (dependencies
 complete, selected), ``waiting`` (dependencies will be produced by selected tasks),
 ``blocked`` (a dependency is missing and will not be produced: not selected, failed, or the
-experiment is incomplete), ``unresolved``, ``excluded`` (not selected).
+experiment is incomplete), ``unresolved`` (identity not yet computable; every missing upstream
+task is pending, so it will resolve as the work proceeds), ``unresolved_blocked`` (identity not
+computable and some upstream task is blocked, excluded or failed: it cannot resolve within the
+selection), ``excluded`` (not selected).
 """
 
 from __future__ import annotations
@@ -65,7 +68,9 @@ from farel.storage import ArtifactStore, read_json
 
 STAGES = ("data", "train", "select", "evaluate", "background", "attribute",
           "vector_diagnostics", "agreements", "analysis_runs", "analysis")
-STATUSES = ("cached", "ready", "waiting", "blocked", "unresolved", "excluded")
+STATUSES = ("cached", "ready", "waiting", "blocked", "unresolved", "unresolved_blocked",
+            "excluded")
+PENDING = ("ready", "waiting", "unresolved")  # will be produced if the work proceeds
 
 
 @dataclass(frozen=True)
@@ -94,6 +99,14 @@ class Selection:
     targets: tuple[str, ...] = ()
     methods: tuple[str, ...] = ()
     stages: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        unknown = sorted(set(self.stages) - set(STAGES))
+        if unknown:  # an unknown name would otherwise silently select nothing
+            raise ValueError(f"unknown stage(s) {unknown}; stages are {list(STAGES)}")
+        bad_targets = sorted(set(self.targets) - {"logit", "probability"})
+        if bad_targets:
+            raise ValueError(f"unknown target(s) {bad_targets}")
 
     def includes(self, task: Task) -> bool:
         k = task.key
@@ -347,7 +360,14 @@ def classify(tasks: list[Task], store: ArtifactStore, selection: Selection,
             t.status = "excluded"
             continue
         if not t.outputs:
-            t.status = "unresolved"
+            bad = [by_uid[u] for u in t.deps if u in by_uid
+                   and by_uid[u].status not in ("cached", *PENDING)]
+            if bad:
+                t.status = "unresolved_blocked"
+                t.reason = (f"{t.reason}; " if t.reason else "") + (
+                    f"dependency {bad[0].uid} is {bad[0].status}")
+            else:
+                t.status = "unresolved"
             continue
         if t.uid in failed:
             t.status, t.reason = "blocked", "failed in this session"
@@ -361,11 +381,10 @@ def classify(tasks: list[Task], store: ArtifactStore, selection: Selection,
             t.status, t.reason = "blocked", f"unknown dependency {missing_unknown[0]}"
         elif not pending:
             t.status = "ready"
-        elif all(p.status in ("ready", "waiting", "unresolved") for p in pending):
+        elif all(p.status in PENDING for p in pending):
             t.status = "waiting"
         else:
-            bad = next(p for p in pending if p.status not in ("ready", "waiting",
-                                                              "unresolved"))
+            bad = next(p for p in pending if p.status not in PENDING)
             t.status = "blocked"
             t.reason = f"dependency {bad.uid} is {bad.status}" + (
                 f" ({bad.reason})" if bad.reason else "")

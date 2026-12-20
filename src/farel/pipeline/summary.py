@@ -31,7 +31,7 @@ def stage_summary(tasks: list[Task]) -> pd.DataFrame:
 def missing_dependencies(tasks: list[Task]) -> pd.DataFrame:
     """Blocked and unresolved tasks with their reasons (grouped)."""
     rows = [{"stage": t.stage, "status": t.status, "reason": t.reason} for t in tasks
-            if t.status in ("blocked", "unresolved")]
+            if t.status in ("blocked", "unresolved", "unresolved_blocked")]
     if not rows:
         return pd.DataFrame(columns=["stage", "status", "reason", "n_tasks"])
     return (pd.DataFrame(rows).groupby(["stage", "status", "reason"], sort=False).size()

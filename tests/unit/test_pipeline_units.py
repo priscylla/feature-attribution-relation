@@ -141,3 +141,63 @@ def test_selection_and_shards():
     counts = np.bincount([shard_of(u, 4) for u in uids], minlength=4)
     assert counts.sum() == 400 and counts.min() > 60  # deterministic, roughly balanced
     assert [shard_of(u, 4) for u in uids] == [shard_of(u, 4) for u in uids]
+
+
+# --------------------------------------------------------------------------- shard states
+
+def _task(uid: str, stage: str, status: str, resolved: bool = True) -> Task:
+    t = Task(stage, {"dataset_key": "a"}, [("x", uid)] if resolved else [], [], {})
+    t.status = status
+    return t
+
+
+def test_completion_states():
+    from farel.pipeline.execute import EXIT_CODES, completion
+
+    sel = Selection()
+    uids = [f"attr-{i}" for i in range(40)]
+    mine = [u for u in uids if shard_of(f"attribute:{u}", 2) == 0]
+    theirs = [u for u in uids if shard_of(f"attribute:{u}", 2) == 1]
+    cached_mine = [_task(u, "attribute", "cached") for u in mine]
+    ready_theirs = [_task(u, "attribute", "ready") for u in theirs]
+    # shard 0 done, shard 1 pending: shard 0 complete, selection incomplete
+    st, c, done = completion(cached_mine + ready_theirs, sel, (0, 2), set())
+    assert (st, done, c["assigned"]) == ("complete", False, len(mine))
+    # nothing assigned and nothing unresolved: empty (exit 0, distinct from complete)
+    st, c, _ = completion(ready_theirs, sel, (0, 2), set())
+    assert st == "empty" and c["assigned"] == 0 and EXIT_CODES[st] == 0
+    # nothing assigned but pending unresolved work: waiting, never empty
+    pend = _task("?", "attribute", "unresolved", resolved=False)
+    st, c, _ = completion([*ready_theirs, pend], sel, (0, 2), set())
+    assert st == "waiting" and c["unresolved_pending"] == 1 and EXIT_CODES[st] == 3
+    # unresolvable work (blocked upstream): failed, whatever the shard holds
+    blk = _task("?", "attribute", "unresolved_blocked", resolved=False)
+    st, c, _ = completion([*cached_mine, blk], sel, (0, 2), set())
+    assert st == "failed" and EXIT_CODES[st] == 1
+    # an assigned failure or blocked task: failed
+    st, _, _ = completion(cached_mine, sel, (0, 2), {f"attribute:{mine[0]}"})
+    assert st == "failed"
+    st, _, _ = completion([*cached_mine[1:], _task(mine[0], "attribute", "blocked")], sel,
+                          (0, 2), set())
+    assert st == "failed"
+    # assigned work waiting on another shard: waiting
+    st, _, _ = completion([*cached_mine[1:], _task(mine[0], "attribute", "waiting")], sel,
+                          (0, 2), set())
+    assert st == "waiting"
+    # without a shard: the whole selection
+    st, _, done = completion(cached_mine + [_task(u, "attribute", "cached") for u in theirs],
+                             sel, None, set())
+    assert st == "complete" and done
+    # tasks outside the selection never count
+    st, c, _ = completion(cached_mine + ready_theirs, Selection(stages=("train",)), None, set())
+    assert st == "empty" and c["assigned"] == 0
+
+
+def test_selection_rejects_unknown_names():
+    with pytest.raises(ValueError, match="unknown stage"):
+        Selection(stages=("analyses",))  # the store's stage name, not the planner's
+    with pytest.raises(ValueError, match="unknown target"):
+        Selection(targets=("prob",))
+    from farel.cli import main
+    with pytest.raises(SystemExit):
+        main(["pipeline", "run", "--config", "x.yaml", "--stages", "analyses"])

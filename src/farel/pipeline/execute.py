@@ -16,6 +16,20 @@ libraries in every task; ``None`` keeps the library defaults (as the stage comma
 Failures: a failed task is recorded in the journal; with ``keep_going`` independent tasks
 continue and dependants are reported as blocked; otherwise the runner stops after the
 current wave. Partial execution is never reported as a complete experiment.
+
+Completion levels (see ``Report``):
+
+* ``shard_state`` of this invocation's *assigned* tasks (selected, resolved and, with a shard,
+  in that shard): ``complete``, ``empty`` (nothing assigned and no unresolved selected work),
+  ``waiting`` (assigned tasks wait on work outside the shard or selection, or selected work
+  is still unresolved but pending) or ``failed`` (an assigned task failed or is blocked, or
+  selected work cannot resolve because an upstream task is blocked, excluded or failed).
+  Unresolved tasks have no identity yet, so they cannot be assigned to a shard; they count
+  against every shard of the selection.
+* ``selection_complete``: every selected task (all shards) is cached and none is unresolved.
+* ``experiment_complete``: the combined analysis exists and covers every planned unit.
+
+Exit codes (``EXIT_CODES``): 0 complete or empty, 1 failed, 3 waiting, 130 interrupted.
 """
 
 from __future__ import annotations
@@ -42,6 +56,7 @@ import pandas as pd
 from farel.pipeline.plan import STAGES, Context, Selection, Task, build_plan, classify
 
 FAIL_ENV = "FAREL_PIPELINE_FAIL"  # test hook: comma-separated uid substrings to fail
+EXIT_CODES = {"complete": 0, "empty": 0, "failed": 1, "waiting": 3}
 
 
 def _maxrss_bytes() -> int:
@@ -166,10 +181,46 @@ class Report:
     selection_complete: bool = False
     experiment_complete: bool = False
     analysis_id: str | None = None
+    shard: tuple[int, int] | None = None
+    shard_state: str = ""
+    counts: dict[str, int] = field(default_factory=dict)
 
     @property
     def failed(self) -> list[dict[str, Any]]:
         return [r for r in self.results if not r["ok"]]
+
+    @property
+    def exit_code(self) -> int:
+        return 130 if self.interrupted else EXIT_CODES[self.shard_state]
+
+
+def completion(tasks: list[Task], selection: Selection, shard: tuple[int, int] | None,
+               failed: set[str]) -> tuple[str, dict[str, int], bool]:
+    """(shard_state, counts, selection_complete) of classified ``tasks``; see the module
+    docstring."""
+    sel = [t for t in tasks if selection.includes(t)]
+    resolved = [t for t in sel if t.outputs]
+    assigned = [t for t in resolved if shard is None or shard_of(t.uid, shard[1]) == shard[0]]
+    counts = {
+        "assigned": len(assigned),
+        "assigned_cached": sum(t.status == "cached" for t in assigned),
+        "assigned_failed": sum(t.uid in failed for t in assigned),
+        "assigned_blocked": sum(t.status == "blocked" and t.uid not in failed
+                                for t in assigned),
+        "assigned_waiting": sum(t.status in ("ready", "waiting") for t in assigned),
+        "unresolved_pending": sum(t.status == "unresolved" for t in sel),
+        "unresolved_blocked": sum(t.status == "unresolved_blocked" for t in sel),
+    }
+    if counts["assigned_failed"] or counts["assigned_blocked"] or counts["unresolved_blocked"]:
+        state = "failed"
+    elif counts["assigned_waiting"] or counts["unresolved_pending"]:
+        state = "waiting"
+    elif not assigned:
+        state = "empty"
+    else:
+        state = "complete"
+    selection_complete = all(t.status == "cached" for t in sel)
+    return state, counts, selection_complete
 
 
 def _journal(path: Path, rec: dict[str, Any]) -> None:
@@ -208,7 +259,8 @@ def run(ctx: Context, selection: Selection | None = None, workers: int = 1,
     selection = selection or Selection()
     cfg, store, _cache, overrides, rules = ctx.load()
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-    report = Report(journal=store.root / ".runner" / f"{stamp}-{os.getpid()}.jsonl")
+    report = Report(journal=store.root / ".runner" / f"{stamp}-{os.getpid()}.jsonl",
+                    shard=shard)
     _journal(report.journal, {"event": "start", "context": ctx.__dict__,
                               "selection": selection.__dict__, "workers": workers,
                               "keep_going": keep_going, "shard": shard, "order": order,
@@ -253,14 +305,16 @@ def run(ctx: Context, selection: Selection | None = None, workers: int = 1,
     from farel.pipeline.plan import plan_table
 
     report.final = plan_table(final)
-    selected = report.final[report.final.status != "excluded"]
-    report.selection_complete = bool((selected.status == "cached").all())
+    report.shard_state, report.counts, report.selection_complete = completion(
+        final, selection, shard, failed)
     analysis = next(t for t in final if t.stage == "analysis")
     if analysis.status == "cached":
         report.analysis_id = analysis.artifact_id
         report.experiment_complete = bool(store.marker("analyses", analysis.artifact_id)
                                           ["summary"].get("complete", False))
-    _journal(report.journal, {"event": "end", "selection_complete": report.selection_complete,
+    _journal(report.journal, {"event": "end", "shard": shard, "shard_state": report.shard_state,
+                              "counts": report.counts, "exit_code": report.exit_code,
+                              "selection_complete": report.selection_complete,
                               "experiment_complete": report.experiment_complete,
                               "interrupted": report.interrupted,
                               "n_failed": len(report.failed),
