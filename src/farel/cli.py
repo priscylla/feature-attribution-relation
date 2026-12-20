@@ -464,12 +464,15 @@ def _analysis_rows(args: argparse.Namespace):
 
 
 def _run_analysis_cli(cfg, store, rows) -> str:
-    from farel.analysis.stage import dataset_units, run_analysis
+    import pandas as pd
 
-    # every run of the experiment is required by agreement_experiment, so the planned set
-    # equals the rows (targets as requested); the pipeline runner plans it from the config
+    from farel.analysis.stage import dataset_units, run_analysis
+    from farel.pipeline.plan import planned_units
+
+    # the planned units come from the configuration (targets as requested), never from rows
+    planned = pd.DataFrame(planned_units(cfg, sorted(set(rows["target"]))))
     return run_analysis(store, rows, cfg.analysis, dataset_units(cfg.analysis.units_manifest),
-                        planned=rows[["dataset_key", "model", "seed", "target"]],
+                        planned=planned,
                         chunk=cfg.pipeline.analysis_chunk,
                         units_manifest=cfg.analysis.units_manifest)
 
@@ -487,7 +490,7 @@ def _cmd_analysis_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_analysis_report(args: argparse.Namespace) -> int:
-    from farel.analysis.stage import ANALYSIS_STAGE, load_analysis_table
+    from farel.analysis.stage import ANALYSIS_STAGE
 
     cfg, store, rows = _analysis_rows(args)
     before = set(store.list_ids(ANALYSIS_STAGE))
@@ -495,11 +498,38 @@ def _cmd_analysis_report(args: argparse.Namespace) -> int:
     if aid not in before:
         print("warning: the analysis was computed now (it was missing)")
     out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    for f in sorted(store.path(ANALYSIS_STAGE, aid).glob("*.parquet")):
-        load_analysis_table(store, aid, f.stem).to_csv(out / f"{f.stem}.csv", index=False)
+    export_analysis(store, aid, out)
     print(f"Analysis {aid} exported to {out}")
     return 0
+
+
+def export_analysis(store, aid: str, out: Path) -> bool:
+    """CSV export with PROVENANCE.json; files of a partial experiment are prefixed PARTIAL__.
+
+    Returns whether the experiment is complete."""
+    import json
+
+    from farel.analysis.stage import ANALYSIS_STAGE, load_analysis_meta, load_analysis_table
+
+    meta = load_analysis_meta(store, aid)
+    marker = store.marker(ANALYSIS_STAGE, aid)
+    complete = bool(meta["completeness"]["complete"])
+    prefix = "" if complete else "PARTIAL__"
+    out.mkdir(parents=True, exist_ok=True)
+    for f in sorted(store.path(ANALYSIS_STAGE, aid).glob("*.parquet")):
+        load_analysis_table(store, aid, f.stem).to_csv(out / f"{prefix}{f.stem}.csv",
+                                                       index=False)
+    prov = {"analysis_id": aid, "experiment_complete": complete,
+            "status": "complete" if complete else
+            "PARTIAL EXPERIMENT: not a complete analysis; not reportable as confirmatory",
+            "completeness": meta["completeness"], "protocol": meta["protocol"],
+            "analysis_run_ids": meta["analysis_run_ids"], "units": meta["units"],
+            "code": marker["environment"]["git"], "created_at": marker["created_at"]}
+    (out / "PROVENANCE.json").write_text(json.dumps(prov, indent=2, sort_keys=True) + "\n")
+    if not complete:
+        print("WARNING: PARTIAL EXPERIMENT - exported tables are prefixed PARTIAL__ and are "
+              "not reportable as confirmatory")
+    return complete
 
 
 def _pipeline_inputs(args: argparse.Namespace):

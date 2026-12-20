@@ -3,15 +3,13 @@ checks, units files, selections and shards."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from farel.agreement.pairs import METHODS, N_PAIRS
 from farel.analysis import stage as st
-from farel.analysis.stage import completeness_record, dataset_units, stream_concat
+from farel.analysis.inputs import InputError, check_units, completeness_record
+from farel.analysis.stage import dataset_units, stream_concat
 from farel.pipeline.execute import shard_of
 from farel.pipeline.plan import Selection, Task
 from farel.storage import read_parquet, write_parquet
@@ -76,43 +74,88 @@ def test_stream_concat_all_empty(tmp_path):
     assert read_parquet(out).empty
 
 
-def test_completeness_record():
-    planned = pd.DataFrame({"dataset_key": ["a", "a", "b", "b"], "model": "mlp", "seed": 0,
-                            "target": ["logit", "probability"] * 2})
-    rows = planned.iloc[:3]
-    ok = {"r|logit": {"complete": True}}
-    rec = completeness_record(planned, rows, ok)
-    assert not rec["complete"] and rec["missing"] == [("b", "mlp", "0", "probability")]
-    assert rec["n_planned"] == 4 and rec["n_available"] == 3
-    full = completeness_record(planned, planned, ok)
-    assert full["complete"]
-    bad = completeness_record(planned, planned, {**ok, "r|probability": {"complete": False}})
-    assert not bad["complete"] and bad["incomplete_runs"] == ["r|probability"]
-    extra = pd.concat([planned, planned.iloc[:1].assign(dataset_key="z")])
-    assert completeness_record(planned, extra, ok)["unplanned"] == [("z", "mlp", "0", "logit")]
+def _units(rows):
+    return pd.DataFrame(rows, columns=["dataset_key", "model", "condition_id", "seed", "target",
+                                       "run_id"])
 
 
-def _fake_inputs(monkeypatch, steps, n_inst, drop=0, methods=METHODS):
-    rows = [(s, i, p) for s in steps for i in range(n_inst) for p in range(N_PAIRS)]
-    pairs = pd.DataFrame(rows[:len(rows) - drop], columns=["step", "_instance_id", "pair"])
-    monkeypatch.setattr(st, "load_agreements", lambda store, aid, columns=None: pairs)
-    monkeypatch.setattr(st, "load_agreement_meta", lambda store, aid: {
-        "methods": list(methods), "steps": steps, "n_instances": n_inst})
+PLANNED = _units([("a", "mlp", "c1", 0, "logit", ""), ("a", "mlp", "c1", 0, "probability", ""),
+                  ("b", "mlp", "c1", 0, "logit", ""), ("b", "mlp", "c1", 0, "probability", "")])
 
 
-def test_run_inputs_check(monkeypatch):
-    r = SimpleNamespace(agreement_id="agree-x", vector_diagnostics_ids=["v"] * 10)
-    _fake_inputs(monkeypatch, [0, 5, 9], 4)
-    assert st._run_inputs_check(None, r)["complete"]
-    _fake_inputs(monkeypatch, [0, 5, 9], 4, drop=N_PAIRS)  # one instance missing at step 9
-    chk = st._run_inputs_check(None, r)
-    assert not chk["complete"] and "some steps lack instances" in chk["problems"]
-    _fake_inputs(monkeypatch, [0, 5, 9], 4, methods=METHODS[:9])
-    assert not st._run_inputs_check(None, r)["complete"]
-    _fake_inputs(monkeypatch, [0, 5, 9], 4)
-    short = SimpleNamespace(agreement_id="agree-x", vector_diagnostics_ids=["v"] * 9)
-    assert "vector diagnostics missing for some methods" in st._run_inputs_check(
-        None, short)["problems"]
+def test_completeness_record_missing_and_complete():
+    avail = PLANNED.iloc[:3].assign(run_id=["r1", "r1", "r2"])
+    rec = completeness_record(PLANNED, avail)
+    assert not rec["complete"] and rec["missing"] == [["b", "c1", 0, "probability"]]
+    assert rec["n_planned"] == 4 and rec["n_available"] == 3 and rec["n_missing"] == 1
+    full = completeness_record(PLANNED, PLANNED.assign(run_id=["r1", "r1", "r2", "r2"]))
+    assert full["complete"] and full["missing"] == []
+
+
+@pytest.mark.parametrize(("planned", "available", "match"), [
+    (pd.concat([PLANNED, PLANNED.iloc[:1]]), PLANNED.assign(run_id=list("wxyz")),
+     "duplicated planned"),
+    (PLANNED, pd.concat([PLANNED, PLANNED.iloc[:1]]).assign(run_id=list("vwxyz")),
+     "duplicated available"),
+    (PLANNED, PLANNED.assign(run_id=["r", "q", "r", "s"], target=["logit", "x", "logit", "y"]),
+     "duplicated"),
+    (PLANNED, pd.concat([PLANNED, _units([("z", "mlp", "c1", 0, "logit", "")])])
+     .assign(run_id=list("vwxyz")), "unplanned"),
+    (pd.concat([PLANNED, _units([("a", "mlp", "c2", 0, "logit", "")])]),
+     PLANNED.assign(run_id=list("wxyz")), "several training conditions"),
+])
+def test_completeness_record_input_errors(planned, available, match):
+    with pytest.raises(InputError, match=match):
+        completeness_record(planned, available)
+
+
+def test_duplicated_run_target_rows_are_refused():
+    dup = PLANNED.assign(run_id=["r1", "r1", "r1", "r1"], target="logit",
+                         dataset_key=["a", "b", "c", "d"])
+    with pytest.raises(InputError):
+        completeness_record(dup, dup)
+
+
+def test_check_units():
+    units = pd.DataFrame({"dataset_key": ["a", "b"], "family": ["f", "f"], "origin": None})
+    check_units(units, {"a", "b"})
+    with pytest.raises(InputError, match="more than once"):
+        check_units(pd.concat([units, units.iloc[:1]]), {"a"})
+    with pytest.raises(InputError, match="missing"):
+        check_units(units, {"a", "c"})
+
+
+def test_hierarchy_refuses_duplicated_runs():
+    from farel.analysis.inference import hierarchy
+
+    runs = pd.DataFrame({"spec": "s", "family": "f", "origin": "o", "dataset_key": "a",
+                         "run_id": ["r1", "r1"], "value": [0.1, 0.1], "status": "ok",
+                         "perfect": False})
+    with pytest.raises(ValueError, match="extra weight"):
+        hierarchy(runs, ["spec"])
+    assert len(hierarchy(runs.assign(run_id=["r1", "r2"]), ["spec"])["datasets"]) == 1
+
+
+def test_partial_hypotheses_never_reject():
+    from farel.analysis.specs import AnalysisConfig
+    from farel.analysis.stage import hypotheses_table
+
+    cfg = AnalysisConfig()
+    rows = []
+    for h in st.hypothesis_specs():
+        if h["spec"] is not None:
+            rows.append({**h["spec"], "sign_test_status": "ok", "sign_test_p": 0.001,
+                         "n_families_defined": 15, "mean": 0.3, "median": 0.3,
+                         "n_positive": 15, "n_negative": 0, "sign_test_min_p": 6e-5})
+    inference = pd.DataFrame(rows)
+    full = hypotheses_table(inference, cfg, complete=True)
+    assert full.loc[full.hypothesis == "H1", "reject"].iloc[0]
+    assert set(full.loc[full.reportable_as_confirmatory, "hypothesis"]) == {"H1", "H3a",
+                                                                          "H3b"}
+    part = hypotheses_table(inference, cfg, complete=False)
+    assert part["reject"].isna().all() and not part["reportable_as_confirmatory"].any()
+    assert part["status"].str.startswith("partial experiment: not confirmatory").all()
+    assert np.allclose(part["p_raw"].dropna(), full["p_raw"].dropna())  # kept for diagnostics
 
 
 def test_units_file(tmp_path):

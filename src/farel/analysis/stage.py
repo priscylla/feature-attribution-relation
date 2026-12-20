@@ -74,6 +74,12 @@ from farel.analysis.estimands import (
     trajectory_estimates,
 )
 from farel.analysis.inference import adjust, family_inference, hierarchy
+from farel.analysis.inputs import (
+    InputError,
+    check_units,
+    completeness_record,
+    verify_run_inputs,
+)
 from farel.analysis.protocol import protocol_file_sha256, protocol_record
 from farel.analysis.specs import AnalysisConfig
 from farel.data.manifest import BenchmarkManifest
@@ -88,8 +94,14 @@ ANALYSIS_STAGE = "analyses"
 #    reasons; partial-correlation collinearity detail (M6 corrections)
 # 4: streaming combine of per-run ``analysis_runs`` artifacts (M7); the identity includes the
 #    vector-diagnostics dependencies, the dataset-family mapping and the completeness record
-ANALYSIS_STAGE_VERSION = 4
-ANALYSIS_RUN_STAGE, ANALYSIS_RUN_STAGE_VERSION = "analysis_runs", 1
+# 5: exact input keys and uniqueness (units with condition_id); provenance columns in every
+#    table; partial analyses never reject and are not reportable as confirmatory (M7 review)
+ANALYSIS_STAGE_VERSION = 5
+# analysis_runs 2: exact input-key verification (refuses mismatches); condition_id recorded
+ANALYSIS_RUN_STAGE, ANALYSIS_RUN_STAGE_VERSION = "analysis_runs", 2
+PROVENANCE_COLUMNS = ("analysis_id", "experiment_complete", "sap_version")
+NEW_COLUMNS = {"*": PROVENANCE_COLUMNS, "hypotheses": ("reportable_as_confirmatory",),
+               "run_estimates": ("condition_id",)}  # added in v5 (excluded from comparisons)
 LABELS = ("primary", "min_val_loss", "max_val_roc_auc", "final")
 PREDICTORS = {"abs_logit": "confidence (H3a)", "true_class_logit": "true-class logit (H3b)",
               "logit": "positive-class logit (secondary)"}
@@ -113,8 +125,11 @@ def dataset_units(manifest_path: str | Path) -> pd.DataFrame:
             raise ValueError("units file: duplicate datasets or missing families")
         return df
     m = BenchmarkManifest.from_yaml(manifest_path)
-    return pd.DataFrame([{"dataset_key": e.dataset_key, "family": e.family_id or e.dataset_key,
-                          "origin": e.data_origin} for e in m.entries])
+    df = pd.DataFrame([{"dataset_key": e.dataset_key, "family": e.family_id or e.dataset_key,
+                        "origin": e.data_origin} for e in m.entries])
+    if df["dataset_key"].duplicated().any():
+        raise ValueError("manifest: duplicate datasets")
+    return df
 
 
 # --------------------------------------------------------------------------- per run
@@ -130,6 +145,10 @@ def _eval_inputs(store: ArtifactStore, evaluation_id: str) -> dict[str, Any]:
     labelled = {lab: int(ck.loc[ck[f"is_{lab}"], "step"].iloc[0]) for lab in LABELS}
     inst = load_evaluation_table(store, evaluation_id, "instances")[
         ["_instance_id", "step", "y", "logit", "abs_logit", "true_class_logit", "correct_p0_5"]]
+    for name, df, key in (("instances", inst, ["step", "_instance_id"]),
+                          ("performance", perf, ["step"]), ("checkpoints", ck, ["step"])):
+        if df.duplicated(key).any():
+            raise InputError(f"evaluation {evaluation_id}: duplicated {name} keys")
     return {"perf": perf, "labelled": labelled, "instances": inst,
             "regime": ck[["step", "regime"]]}
 
@@ -294,7 +313,7 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
     # local heterogeneity at the primary checkpoint (FA@3, descriptive)
     if "fa_k3" in metrics:
         agg = _instance_aggregates(pairs, "fa_k3").merge(
-            ev["instances"], on=["step", "_instance_id"], how="left")
+            ev["instances"], on=["step", "_instance_id"], how="left", validate="1:1")
         g = agg[agg.step == primary]
         for col in [c for c in agg.columns if c.startswith(("pair:", "within", "between",
                                                             "family_", "cell:", "lomo:"))]:
@@ -427,7 +446,13 @@ def hypothesis_index() -> dict[tuple, tuple[str, str]]:
             for h in hypothesis_specs() if h["spec"] is not None}
 
 
-def hypotheses_table(inference: pd.DataFrame, cfg: AnalysisConfig) -> pd.DataFrame:
+def hypotheses_table(inference: pd.DataFrame, cfg: AnalysisConfig,
+                     complete: bool = True) -> pd.DataFrame:
+    """Hypotheses with Holm (confirmatory) and BY/BH (secondary) adjustment.
+
+    For a partial experiment nothing is rejected, statuses say so and no row is reportable as
+    confirmatory (raw p-values are kept for diagnostics).
+    """
     rows = []
     for h in hypothesis_specs():
         rec = {"family": h["family"], "hypothesis": h["hypothesis"]}
@@ -463,7 +488,15 @@ def hypotheses_table(inference: pd.DataFrame, cfg: AnalysisConfig) -> pd.DataFra
         g["correction"] = "Holm" if fam == "primary" else "Benjamini-Yekutieli (BH sensitivity)"
         g["reject"] = np.where(g["p_placeholder_used"], None, g[main] <= level)
         out.append(g)
-    return pd.concat(out, ignore_index=True)
+    df = pd.concat(out, ignore_index=True)
+    if complete:
+        df["reportable_as_confirmatory"] = ((df["family"] == "primary")
+                                            & ~df["status"].str.startswith("pending"))
+    else:
+        df["reject"] = None
+        df["status"] = "partial experiment: not confirmatory: " + df["status"]
+        df["reportable_as_confirmatory"] = False
+    return df
 
 
 # --------------------------------------------------------------------------- stage
@@ -500,27 +533,6 @@ def _check_protocol() -> str | None:
     return sha
 
 
-def _run_inputs_check(store: ArtifactStore, r: Any) -> dict[str, Any]:
-    """Internal completeness of one run's agreement input (methods, steps, instances, pairs)."""
-    meta = load_agreement_meta(store, r.agreement_id)
-    pairs = load_agreements(store, r.agreement_id, columns=["step", "_instance_id", "pair"])
-    steps = sorted(int(x) for x in pairs["step"].unique())
-    per_step = pairs.groupby("step")["_instance_id"].nunique()
-    problems = []
-    if list(meta["methods"]) != list(METHODS):
-        problems.append("methods differ from the ten approved methods")
-    if steps != sorted(int(x) for x in meta["steps"]):
-        problems.append("agreement steps differ from the attribution steps")
-    if (per_step != int(meta["n_instances"])).any():
-        problems.append("some steps lack instances")
-    if len(pairs) != len(steps) * int(meta["n_instances"]) * N_PAIRS:
-        problems.append("pair rows != steps x instances x 45")
-    if len(r.vector_diagnostics_ids) != len(METHODS):
-        problems.append("vector diagnostics missing for some methods")
-    return {"steps": steps, "n_instances": int(meta["n_instances"]), "n_pair_rows": len(pairs),
-            "methods": list(meta["methods"]), "complete": not problems, "problems": problems}
-
-
 def materialize_analysis_run(store: ArtifactStore, r: Any, config: AnalysisConfig) -> str:
     """Per-run analysis tables of one (run, target); see ``_run_analysis``."""
     for stage_ids, stage in (([r.agreement_id], AGR_STAGE), ([r.evaluation_id], EVAL_STAGE),
@@ -533,12 +545,14 @@ def materialize_analysis_run(store: ArtifactStore, r: Any, config: AnalysisConfi
     def writer(out: Path) -> dict[str, Any]:
         t0 = time.perf_counter()
         _check_protocol()
-        check = _run_inputs_check(store, r)
+        check = verify_run_inputs(store, r)  # exact keys; raises before any computation
         res = _run_analysis(store, r, config, r.target)
+        res["runs"] = res["runs"].assign(condition_id=check["condition_id"])
         for name in RUN_TABLES:
             write_parquet(res[name].reset_index(drop=True), out / f"{name}.parquet")
         write_json({"run_id": r.run_id, "target": r.target, "dataset_key": r.dataset_key,
-                    "model": r.model, "seed": int(r.seed), "agreement_id": r.agreement_id,
+                    "model": r.model, "seed": int(r.seed),
+                    "condition_id": check["condition_id"], "agreement_id": r.agreement_id,
                     "evaluation_id": r.evaluation_id,
                     "vector_diagnostics_ids": list(r.vector_diagnostics_ids),
                     "labelled": res["labelled"], "inputs_check": check,
@@ -558,7 +572,9 @@ def _empty_frame(schema: Any) -> pd.DataFrame:
     return schema.empty_table().to_pandas()
 
 
-def stream_concat(paths: list[Path], out: Path, chunk: int = 8) -> int:
+def stream_concat(paths: list[Path], out: Path, chunk: int = 8,
+                  extra: dict[str, Any] | None = None,
+                  metadata: dict[str, str] | None = None) -> int:
     """Concatenate parquet tables into ``out`` without holding them all in memory.
 
     Equivalent to writing ``pd.concat`` of all tables (as the monolithic analysis did):
@@ -566,7 +582,8 @@ def stream_concat(paths: list[Path], out: Path, chunk: int = 8) -> int:
     schemas; the parquet types are the unification of the types inferred for each aligned
     part (first pass), matching inference over the whole column. The second pass appends
     chunks of ``chunk`` parts as row groups. Reads one part (or chunk) at a time.
-    Returns the number of rows written.
+    ``extra`` appends constant columns (provenance); ``metadata`` is the file's schema
+    metadata. Returns the number of rows written.
     """
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -575,19 +592,25 @@ def stream_concat(paths: list[Path], out: Path, chunk: int = 8) -> int:
 
     schemas = [pq.read_schema(str(p)) for p in paths]
     nonempty = [i for i, sc in enumerate(schemas) if len(sc.names)]
+    extra = extra or {}
     if not nonempty:
-        write_parquet(pd.DataFrame(), out)
+        write_parquet(pd.DataFrame({k: pd.Series([], dtype=type(v) if not isinstance(v, str)
+                                                 else "str") for k, v in extra.items()}),
+                      out, metadata=metadata)
         return 0
     template = pd.concat([_empty_frame(schemas[i]) for i in nonempty], ignore_index=True)
     cols, dtypes = list(template.columns), template.dtypes.to_dict()
 
     def aligned(frames: list[pd.DataFrame]) -> pd.DataFrame:
-        return pd.concat([template, *frames], ignore_index=True)[cols].astype(dtypes)
+        df = pd.concat([template, *frames], ignore_index=True)[cols].astype(dtypes)
+        return df.assign(**extra) if extra else df
 
     inferred = [pa.Schema.from_pandas(aligned([read_parquet(paths[i])]),
                                       preserve_index=False).remove_metadata()
                 for i in nonempty]
     schema = pa.unify_schemas(inferred, promote_options="permissive")
+    if metadata:
+        schema = schema.with_metadata(metadata)
     n = 0
     buffer: list[Any] = []
     buffered = 0
@@ -597,7 +620,8 @@ def stream_concat(paths: list[Path], out: Path, chunk: int = 8) -> int:
             df = aligned([read_parquet(paths[i]) for i in nonempty[s:s + chunk]])
             n += len(df)
             buffer.append(pa.Table.from_pandas(df, preserve_index=False)
-                          .replace_schema_metadata(None).cast(schema))
+                          .replace_schema_metadata(None).cast(schema.remove_metadata())
+                          .replace_schema_metadata(schema.metadata))
             buffered += len(df)
             # Fixed-size row groups: the file layout depends only on the rows, never on
             # ``chunk``, so the bytes (and SHA-256) are independent of the chunk size.
@@ -617,19 +641,6 @@ def analysis_id_for(run_ids: list[str], config: AnalysisConfig, units: dict[str,
                                 "completeness": completeness}, sorted(run_ids))
 
 
-def completeness_record(planned: pd.DataFrame, rows: pd.DataFrame,
-                        checks: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Planned versus available (dataset, model, seed, target) and per-run input checks."""
-    key = ["dataset_key", "model", "seed", "target"]
-    want = {tuple(x) for x in planned[key].astype(str).itertuples(index=False, name=None)}
-    have = {tuple(x) for x in rows[key].astype(str).itertuples(index=False, name=None)}
-    incomplete = sorted(r for r, c in checks.items() if not c["complete"])
-    return {"planned": sorted(want), "n_planned": len(want), "n_available": len(want & have),
-            "missing": sorted(want - have), "unplanned": sorted(have - want),
-            "incomplete_runs": incomplete,
-            "complete": want == have and not incomplete}
-
-
 def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfig,
                  units: pd.DataFrame, planned: pd.DataFrame, allow_partial: bool = False,
                  chunk: int = 8, units_manifest: str | None = None) -> str:
@@ -637,34 +648,46 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
 
     Per-run tables are computed (or reused) as ``analysis_runs`` artifacts and streamed into
     the combined artifact; only run-level estimates and family summaries are held in memory.
-    ``planned`` lists every (dataset_key, model, seed, target) the experiment requires: if any
-    is missing, or a run's inputs are internally incomplete, the analysis refuses to run unless
-    ``allow_partial``, in which case it is recorded (and identified) as partial.
+    ``planned`` lists every unit (dataset_key, model, condition_id, seed, target) the
+    experiment requires (``farel.analysis.inputs``). Duplicated, unplanned or mismatched
+    inputs are errors; if planned units are missing the analysis refuses to run unless
+    ``allow_partial``, in which case it is recorded and identified as partial, never rejects
+    and is not reportable as confirmatory.
     """
     rows = rows.sort_values(["target", "run_id"]).reset_index(drop=True)
+    if rows.duplicated(["run_id", "target"]).any():
+        raise InputError("duplicated (run, target) rows")
     for a in rows.agreement_id:
         if not store.is_complete(AGR_STAGE, a):
             raise ValueError(f"agreement artifact missing: {a}")
+    check_units(units, set(rows["dataset_key"]))
     sha = _check_protocol()
     run_ids = [materialize_analysis_run(store, r, config) for r in rows.itertuples()]
     run_meta = [read_json(store.path(ANALYSIS_RUN_STAGE, i) / "analysis_run.json")
                 for i in run_ids]
-    checks = {f"{m['run_id']}|{m['target']}": m["inputs_check"] for m in run_meta}
-    completeness = completeness_record(planned, rows, checks)
+    available = pd.DataFrame([{k: m[k] for k in ("dataset_key", "model", "condition_id",
+                                                  "seed", "target", "run_id")}
+                              for m in run_meta])
+    completeness = completeness_record(planned, available)
     if not completeness["complete"] and not allow_partial:
-        raise ValueError(f"incomplete experiment: {len(completeness['missing'])} planned "
-                         f"(dataset, model, seed, target) missing, "
-                         f"{len(completeness['incomplete_runs'])} runs with incomplete inputs; "
-                         f"pass allow_partial to analyse it as a partial experiment")
+        raise ValueError(f"incomplete experiment: {completeness['n_missing']} of "
+                         f"{completeness['n_planned']} planned units missing; pass "
+                         f"allow_partial to analyse it as a partial experiment")
     urec = units_record(units, units_manifest)
     aid = analysis_id_for(run_ids, config, urec, completeness)
+    complete = bool(completeness["complete"])
+    prov = {"analysis_id": aid, "experiment_complete": complete,
+            "sap_version": protocol_record()["sap_version"]}
+    meta = {"farel.analysis_id": aid, "farel.experiment_complete": str(complete).lower(),
+            "farel.sap_version": str(prov["sap_version"]),
+            "farel.status": "complete" if complete else "PARTIAL: not confirmatory"}
 
     def writer(out: Path) -> dict[str, Any]:
         t0 = time.perf_counter()
         dirs = [store.path(ANALYSIS_RUN_STAGE, i) for i in run_ids]
         for name, fname in STREAMED.items():
             stream_concat([d / f"{name}.parquet" for d in dirs], out / f"{fname}.parquet",
-                          chunk)
+                          chunk, extra=prov, metadata=meta)
         comparisons = []
         index_of = {(m["run_id"], m["target"]): k for k, m in enumerate(run_meta)}
         for (run_id, target), k in index_of.items():
@@ -676,9 +699,15 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                 comparisons.append(_target_comparison(lg, pr, run_id,
                                                       config.min_instances_state))
         run_est = pd.concat([read_parquet(d / "runs.parquet") for d in dirs],
-                            ignore_index=True).merge(units, on="dataset_key", how="left")
+                            ignore_index=True).merge(units, on="dataset_key", how="left",
+                                                     validate="many_to_one")
         if run_est["family"].isna().any():
             raise ValueError("datasets missing from the units manifest")
+        # one estimate per run and estimand; one condition per model kind (no silent pooling)
+        for key in ([*SPEC_KEYS, "dataset_key", "condition_id", "seed", "run_id"],
+                    [*SPEC_KEYS, "dataset_key", "seed"]):
+            if run_est.duplicated(key).any():
+                raise InputError(f"duplicated run-level estimates on {key}")
         run_est["perfect"] = run_est["perfect"].astype(bool)
         index = hypothesis_index()
         cls = pd.DataFrame([classify(dict(zip(SPEC_KEYS, k, strict=True)), index, SPEC_KEYS)
@@ -708,13 +737,14 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
             res["complete_runs_n_families"] = cr["n_families_defined"]
             inf_rows.append({**spec, **res, **classify(spec, index, SPEC_KEYS)})
         inference = pd.DataFrame(inf_rows)
-        hyp = hypotheses_table(inference, config)
+        hyp = hypotheses_table(inference, config, complete)
         comparison = pd.concat(comparisons, ignore_index=True) if comparisons else pd.DataFrame()
         files = {"run_estimates": run_est, "target_comparison": comparison,
                  "dataset_estimates": h["datasets"], "family_estimates": h["families"],
                  "family_inference": inference, "hypotheses": hyp}
         for name, df in files.items():
-            write_parquet(df.reset_index(drop=True), out / f"{name}.parquet")
+            write_parquet(df.reset_index(drop=True).assign(**prov), out / f"{name}.parquet",
+                          metadata=meta)
         write_json({"config": config, "protocol": protocol_record(),
                     "protocol_file_sha256_at_run": sha, "units": urec,
                     "completeness": completeness, "analysis_run_ids": run_ids,

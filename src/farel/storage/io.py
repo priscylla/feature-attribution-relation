@@ -19,11 +19,13 @@ from farel.hashing import to_jsonable
 PARQUET_COMPRESSION = "zstd"
 
 
-def write_parquet(df: pd.DataFrame, path: str | Path) -> None:
+def write_parquet(df: pd.DataFrame, path: str | Path,
+                  metadata: dict[str, str] | None = None) -> None:
     table = pa.Table.from_pandas(df, preserve_index=False)
     # Drop pandas metadata: it can embed version strings and is not needed to
     # read the data back, and keeping files minimal aids byte-level reproducibility.
-    table = table.replace_schema_metadata(None)
+    # ``metadata`` (deterministic key-value pairs, e.g. provenance) replaces it if given.
+    table = table.replace_schema_metadata(metadata)
     pq.write_table(table, str(path), compression=PARQUET_COMPRESSION, write_statistics=True)
 
 

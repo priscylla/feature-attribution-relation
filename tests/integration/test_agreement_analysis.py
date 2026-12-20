@@ -82,6 +82,14 @@ AGREE = AgreementConfig()
 ANALYSIS = AnalysisConfig(n_boot=200)
 
 
+def planned_of(store: ArtifactStore, rows: pd.DataFrame) -> pd.DataFrame:
+    """The planned units of this hand-built experiment (every row is planned)."""
+    from farel.analysis.inputs import run_condition
+
+    return rows.assign(condition_id=[run_condition(store, r) for r in rows.run_id])[
+        ["dataset_key", "model", "condition_id", "seed", "target"]]
+
+
 def build(root: Path) -> dict:
     """Train two runs, evaluate, attribute (logit: all steps; probability: labelled steps),
     then compute vector diagnostics, agreements and the analysis."""
@@ -110,8 +118,7 @@ def build(root: Path) -> dict:
     rows = pd.DataFrame(rows)
     units = pd.DataFrame({"dataset_key": [d.dataset_key], "family": ["synthetic-family"],
                           "origin": ["simulated"]})
-    aid = run_analysis(store, rows, ANALYSIS, units,
-                       planned=rows[["dataset_key", "model", "seed", "target"]])
+    aid = run_analysis(store, rows, ANALYSIS, units, planned=planned_of(store, rows))
     return {"store": store, "rows": rows, "analysis_id": aid, "units": units}
 
 
@@ -221,8 +228,8 @@ def test_caching_and_integrity(built):
     before = {s: set(store.list_ids(s)) for s in (VD_STAGE, AGR_STAGE, ANALYSIS_STAGE)}
     for r in rows.itertuples():
         assert materialize_agreements(store, r.attribution_ids, AGREE) == r.agreement_id
-    assert run_analysis(store, rows, ANALYSIS, built["units"], planned=rows[
-        ["dataset_key", "model", "seed", "target"]]) == built["analysis_id"]
+    assert run_analysis(store, rows, ANALYSIS, built["units"],
+                        planned=planned_of(store, rows)) == built["analysis_id"]
     assert {s: set(store.list_ids(s)) for s in before} == before
     for stage, ids in before.items():
         for i in ids:

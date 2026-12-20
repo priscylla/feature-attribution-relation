@@ -225,22 +225,35 @@ def test_streaming_equals_in_memory_concatenation(exp, tmp_path, chunk):
     s = ArtifactStore(exp["store"])
     meta = load_analysis_meta(s, exp["report"].analysis_id)
     dirs = [s.path(ANALYSIS_RUN_STAGE, i) for i in meta["analysis_run_ids"]]
+    import pyarrow.parquet as pq
+
+    from farel.analysis.stage import PROVENANCE_COLUMNS
+    from farel.storage import write_parquet
+
+    aid = exp["report"].analysis_id
     for name, fname in STREAMED.items():
         out = tmp_path / f"{name}-{chunk}.parquet"
-        stream_concat([d / f"{name}.parquet" for d in dirs], out, chunk)
+        stored_path = s.path(ANALYSIS_STAGE, aid) / f"{fname}.parquet"
+        md = {k.decode(): v.decode() for k, v in pq.read_schema(str(stored_path)).metadata.items()}
+        extra = {"analysis_id": aid, "experiment_complete": True,
+                 "sap_version": md["farel.sap_version"]}
+        stream_concat([d / f"{name}.parquet" for d in dirs], out, chunk, extra=extra,
+                      metadata=md)
         parts = [read_parquet(d / f"{name}.parquet") for d in dirs]
-        expected = pd.concat(parts, ignore_index=True)
+        ref = tmp_path / f"{name}-ref.parquet"
+        write_parquet(pd.concat(parts, ignore_index=True), ref)
         got = read_parquet(out)
         # identical to pd.concat (after the parquet round trip of the monolithic writer)
-        ref = tmp_path / f"{name}-ref.parquet"
-        from farel.storage import write_parquet
-        write_parquet(expected, ref)
-        pd.testing.assert_frame_equal(got, read_parquet(ref), check_exact=True)
-        stored = load_analysis_table(s, exp["report"].analysis_id, fname)
+        expected = read_parquet(ref)
+        if expected.columns.empty:  # no run has rows: only the provenance columns remain
+            assert got.empty and list(got.columns) == list(PROVENANCE_COLUMNS)
+        else:
+            pd.testing.assert_frame_equal(got.drop(columns=list(PROVENANCE_COLUMNS)),
+                                          expected, check_exact=True)
+        stored = load_analysis_table(s, aid, fname)
         pd.testing.assert_frame_equal(got, stored, check_exact=True)
         assert hashlib.sha256(out.read_bytes()).hexdigest() == hashlib.sha256(
-            (s.path(ANALYSIS_STAGE, exp["report"].analysis_id) / f"{fname}.parquet")
-            .read_bytes()).hexdigest()  # bytes independent of the chunk size
+            stored_path            .read_bytes()).hexdigest()  # bytes independent of the chunk size
 
 
 def test_analysis_identity_tracks_vector_diagnostics_and_units(exp):
@@ -422,3 +435,117 @@ def test_concurrent_all_stage_shards_from_scratch(exp, tmp_path):
     final = run(context(exp["config"], store), workers=0)
     assert final.exit_code == 0 and final.analysis_id == exp["report"].analysis_id
     assert file_hashes(store) == file_hashes(exp["store"])
+
+
+# --------------------------------------------------------------------------- exact input keys
+
+def _run_ns(store: ArtifactStore, rid: str):
+    from types import SimpleNamespace
+
+    from farel.storage import read_json
+
+    m = read_json(store.path(ANALYSIS_RUN_STAGE, rid) / "analysis_run.json")
+    return SimpleNamespace(**{k: m[k] for k in (
+        "run_id", "target", "dataset_key", "model", "seed", "agreement_id", "evaluation_id",
+        "vector_diagnostics_ids")})
+
+
+def _tamper(path: Path, fn) -> None:
+    from farel.storage import write_parquet
+
+    df = read_parquet(path)
+    write_parquet(fn(df.copy()), path)
+
+
+def _dup_first(df):  # row 1 becomes a copy of row 0: same count, one duplicate, one missing
+    df.iloc[1] = df.iloc[0]
+    return df
+
+
+def _move(col, value):
+    def f(df):
+        df.loc[: N_PAIRS - 1, col] = value  # one instance-checkpoint moved outside the product
+        return df
+    return f
+
+
+N_PAIRS = 45
+
+
+@pytest.mark.parametrize("case", ["duplicate_pair", "unexpected_instance", "unexpected_step",
+                                  "evaluation_duplicate", "vd_swapped", "vd_other_run"])
+def test_exact_keys_detect_mismatched_inputs(exp, tmp_path, case):
+    from farel.analysis.inputs import InputError, verify_run_inputs
+    from farel.analysis.specs import AnalysisConfig
+    from farel.analysis.stage import materialize_analysis_run
+
+    store_dir = tmp_path / "artifacts"
+    clone_upstream(exp["store"], store_dir, STAGE_DIRS[:-1])
+    s = ArtifactStore(store_dir)
+    rid = sorted(s.list_ids(ANALYSIS_RUN_STAGE))[0]
+    r = _run_ns(s, rid)
+    verify_run_inputs(s, r)  # intact inputs pass
+    pairs = s.path("agreements", r.agreement_id) / "pairs.parquet"
+    if case == "duplicate_pair":
+        _tamper(pairs, _dup_first)
+    elif case == "unexpected_instance":
+        _tamper(pairs, _move("_instance_id", 10**9))
+    elif case == "unexpected_step":
+        _tamper(pairs, _move("step", 999_999))
+    elif case == "evaluation_duplicate":
+        _tamper(s.path("evaluations", r.evaluation_id) / "instances.parquet", _dup_first)
+    elif case == "vd_swapped":
+        v = list(r.vector_diagnostics_ids)
+        v[0], v[1] = v[1], v[0]
+        r.vector_diagnostics_ids = v
+    elif case == "vd_other_run":
+        other = _run_ns(s, sorted(s.list_ids(ANALYSIS_RUN_STAGE))[-1])
+        assert other.run_id != r.run_id or other.target != r.target
+        r.vector_diagnostics_ids = [other.vector_diagnostics_ids[0],
+                                    *r.vector_diagnostics_ids[1:]]
+    with pytest.raises(InputError):
+        verify_run_inputs(s, r)
+    # the per-run stage refuses to compute from such inputs and writes nothing
+    fresh = ArtifactStore(tmp_path / "fresh")
+    clone_upstream(store_dir, tmp_path / "fresh", STAGE_DIRS[:-2])
+    cfg = AnalysisConfig(n_boot=100,
+                         units_manifest=str(exp["root"] / "configs" / "units.yaml"))
+    with pytest.raises(InputError):
+        materialize_analysis_run(fresh, r, cfg)
+    assert fresh.list_ids(ANALYSIS_RUN_STAGE) == []
+
+
+def test_partial_analysis_is_labelled_everywhere(exp, tmp_path):
+    from farel.analysis.stage import NEW_COLUMNS
+    from farel.cli import export_analysis
+
+    part = tmp_path / "artifacts"
+    clone_upstream(exp["store"], part, STAGE_DIRS[:-2])
+    first = sorted(exp_keys(exp))[0]
+    rep = run(context(exp["config"], part), Selection(datasets=(first,)), workers=0,
+              allow_partial=True)
+    s = ArtifactStore(part)
+    names = [f.stem for f in s.path(ANALYSIS_STAGE, rep.analysis_id).glob("*.parquet")]
+    assert len(names) == 15
+    for name in names:
+        t = load_analysis_table(s, rep.analysis_id, name)
+        assert set(NEW_COLUMNS["*"]) <= set(t.columns), name
+        assert not t["experiment_complete"].any() and (t["analysis_id"] == rep.analysis_id).all()
+    import pyarrow.parquet as pq
+    md = pq.read_schema(str(s.path(ANALYSIS_STAGE, rep.analysis_id) / "hypotheses.parquet")
+                        ).metadata
+    assert md[b"farel.experiment_complete"] == b"false"
+    hyp = load_analysis_table(s, rep.analysis_id, "hypotheses")
+    assert hyp["reject"].isna().all() and not hyp["reportable_as_confirmatory"].any()
+    out = tmp_path / "export"
+    assert export_analysis(s, rep.analysis_id, out) is False
+    files = sorted(p.name for p in out.iterdir())
+    assert "PROVENANCE.json" in files
+    assert all(f.startswith("PARTIAL__") for f in files if f.endswith(".csv"))
+    # the complete reference analysis exports without prefixes and is labelled complete
+    ref = ArtifactStore(exp["store"])
+    out2 = tmp_path / "export-complete"
+    assert export_analysis(ref, exp["report"].analysis_id, out2) is True
+    assert not any(p.name.startswith("PARTIAL__") for p in out2.iterdir())
+    assert load_analysis_table(ref, exp["report"].analysis_id,
+                               "state_agreement")["experiment_complete"].all()

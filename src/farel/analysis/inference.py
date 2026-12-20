@@ -51,6 +51,8 @@ def hierarchy(runs: pd.DataFrame, keys: Sequence[str], value: str = "value",
     its own lower-level values. Undefined values are excluded, counted and explained.
     """
     keys = list(keys)
+    if "run_id" in runs and runs.duplicated([*keys, "dataset_key", "run_id"]).any():
+        raise ValueError("duplicated run-level estimates: a run would gain extra weight")
     rows = []
     for gkey, g in runs.groupby([*keys, "family", "origin", "dataset_key"], sort=True,
                                 dropna=False):

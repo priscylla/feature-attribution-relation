@@ -34,12 +34,12 @@ from farel.agreement.stage import (
     agreement_id_for,
     vector_diagnostics_id_for,
 )
+from farel.analysis.inputs import InputError, completeness_record, condition_id
 from farel.analysis.stage import (
     ANALYSIS_RUN_STAGE,
     ANALYSIS_STAGE,
     analysis_id_for,
     analysis_run_id_for,
-    completeness_record,
     dataset_units,
     units_record,
 )
@@ -128,6 +128,7 @@ class Task:
     payload: dict[str, Any]
     reason: str = ""  # why unresolved / blocked
     status: str = ""
+    error: str = ""  # input error: the task can never run as planned
     units: dict[str, Any] = field(default_factory=dict)  # sizes for cost estimates
 
     @property
@@ -195,7 +196,6 @@ def build_plan(cfg: ExperimentConfig, store: ArtifactStore, overrides: FeatureOv
     from farel.models.specs import RunSpec
 
     per_run_rows: list[dict[str, Any]] = []
-    planned_keys: list[dict[str, Any]] = []
     per_run_tasks: list[Task] = []
     for d in data.itertuples():
         dims = _dims(store, d.prepared_id, d.eval_set_id, approx[d.dataset_key])
@@ -234,7 +234,6 @@ def build_plan(cfg: ExperimentConfig, store: ArtifactStore, overrides: FeatureOv
                        else None)
             for target in cfg.pipeline.targets:
                 tkey = {**key, "target": target}
-                planned_keys.append(dict(tkey))
                 steps: list[int] | None
                 reason = ""
                 if target == "probability":
@@ -306,9 +305,27 @@ def build_plan(cfg: ExperimentConfig, store: ArtifactStore, overrides: FeatureOv
                     per_run_rows.append(row)
                 tasks += [agree, arun]
                 per_run_tasks.append(arun)
-    tasks.append(_analysis_task(cfg, store, per_run_tasks, per_run_rows, planned_keys,
+    tasks.append(_analysis_task(cfg, store, per_run_tasks, per_run_rows, planned_units(cfg),
                                 allow_partial))
     return tasks
+
+
+def planned_units(cfg: ExperimentConfig,
+                  targets: Iterable[str] | None = None) -> list[dict[str, Any]]:
+    """Every unit (dataset_key, model, condition_id, seed, target) the experiment requires,
+    from its configuration alone (``farel.analysis.inputs``)."""
+    from farel.data.pipeline import dataset_key
+    from farel.models.specs import RunSpec
+
+    out = []
+    for spec in experiment_data_config(cfg).datasets:
+        for model in cfg.models:
+            for seed in cfg.seeds:
+                cid = condition_id(RunSpec(model=model, training=cfg.training, seed=seed))
+                for target in (targets or cfg.pipeline.targets):
+                    out.append({"dataset_key": dataset_key(spec), "model": model.kind,
+                                "condition_id": cid, "seed": int(seed), "target": target})
+    return out
 
 
 def _analysis_task(cfg: ExperimentConfig, store: ArtifactStore, per_run: list[Task],
@@ -328,21 +345,24 @@ def _analysis_task(cfg: ExperimentConfig, store: ArtifactStore, per_run: list[Ta
     deps = [t.uid for t in done]
     by_id = {t.artifact_id: t for t in done}
     present = [r for r in rows if analysis_run_id_for(SimpleNamespace(**r), cfg.analysis) in by_id]
-    rows_df = pd.DataFrame(present)
-    checks = {}
+    available = []
     for r in present:
         rid = analysis_run_id_for(SimpleNamespace(**r), cfg.analysis)
         meta = read_json(store.path(ANALYSIS_RUN_STAGE, rid) / "analysis_run.json")
-        checks[f"{r['run_id']}|{r['target']}"] = meta["inputs_check"]
-    completeness = completeness_record(pd.DataFrame(planned), rows_df, checks)
+        available.append({k: meta[k] for k in ("dataset_key", "model", "condition_id", "seed",
+                                                "target", "run_id")})
+    try:
+        completeness = completeness_record(pd.DataFrame(planned), pd.DataFrame(available))
+    except InputError as e:  # duplicated or unplanned inputs: never runnable
+        return Task("analysis", key, [], deps, {}, f"input error: {e}", error=str(e))
     run_ids = sorted(by_id)
     units = units_record(dataset_units(cfg.analysis.units_manifest),
                          cfg.analysis.units_manifest)
     aid = analysis_id_for(run_ids, cfg.analysis, units, completeness)
     payload = {"rows": present, "planned": planned, "allow_partial": allow_partial}
     reason = "" if completeness["complete"] or allow_partial else (
-        f"incomplete experiment: {len(completeness['missing'])} planned runs missing, "
-        f"{len(completeness['incomplete_runs'])} with incomplete inputs (allow_partial off)")
+        f"incomplete experiment: {completeness['n_missing']} planned units missing "
+        f"(allow_partial off)")
     return Task("analysis", key, [(ANALYSIS_STAGE, aid)], deps, payload, reason,
                 units={"complete": completeness["complete"], "n_runs": len(present)})
 
@@ -358,6 +378,9 @@ def classify(tasks: list[Task], store: ArtifactStore, selection: Selection,
             continue
         if not selection.includes(t):
             t.status = "excluded"
+            continue
+        if t.error:
+            t.status = "unresolved_blocked"  # counts as a failure, never as empty work
             continue
         if not t.outputs:
             bad = [by_uid[u] for u in t.deps if u in by_uid
