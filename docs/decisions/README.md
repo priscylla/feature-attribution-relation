@@ -19,6 +19,7 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [013](013-attribution-generation.md) | Feature-attribution generation (M5): configuration, stability criterion, escalation, numerical checks; amendment 1 (numerical corrections), amendment 2 (probability-target sensitivity design) | Accepted (amended; M5 closed 2026-12-19) |
 | [014](014-agreement-and-analysis-plan.md) | Attribution agreement (M6) and the frozen statistical analysis plan v2.0; corrections after review | Accepted (M6 closed 2026-12-20) |
 | [015](015-stage-runner-and-streaming-analysis.md) | Stage runner, dry run, resumable parallel execution, streaming analysis (M7) | Accepted (amended after review; M7 closed 2026-12-20) |
+| [016](016-visualization-and-subset-size.md) | Scientific visualisation and nested explanation-subset size evaluation (M8) | Accepted |
 
 ## Template
 
