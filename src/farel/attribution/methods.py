@@ -45,7 +45,7 @@ class AttributionContext:
     def fn(self, a: np.ndarray) -> np.ndarray:
         """NumPy target function for SHAP and LIME."""
         with torch.no_grad():
-            return self.model(torch.as_tensor(np.asarray(a, dtype=np.float64))).numpy().ravel()
+            return self.model(_t(a)).numpy().ravel()
 
 
 @dataclass
