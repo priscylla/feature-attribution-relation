@@ -11,8 +11,10 @@ For a batch ``A`` of shape (n, 10, d) (n instances x 10 methods in ``pairs.METHO
 * ``cosine``: signed cosine similarity.
 
 Ranking-based metrics are NaN unless both vectors are ``valid`` (``rank_status``); the
-cosine is NaN for a zero norm or a non-finite vector (``cosine_status``). Undefined values
-are never imputed.
+cosine is NaN for an all-zero or a non-finite vector (``cosine_status``). Norms are
+computed after an exact power-of-two rescaling of each vector (``vectors.pow2_rescale``), so a
+non-zero vector never has a zero norm (no underflow) and no norm overflows; the cosine is
+invariant to positive rescaling of either vector. Undefined values are never imputed.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from scipy.stats import rankdata
 
 from farel.agreement.pairs import PAIR_I, PAIR_J
 from farel.agreement.topk import expected_topk
-from farel.agreement.vectors import NON_FINITE, VALID, vector_status
+from farel.agreement.vectors import ALL_ZERO, NON_FINITE, VALID, pow2_rescale, vector_status
 
 # Pair status codes (uint8)
 PAIR_OK, DEGENERATE_A, DEGENERATE_B, DEGENERATE_BOTH, ZERO_NORM, PAIR_NON_FINITE = 0, 1, 2, 3, 4, 5
@@ -39,10 +41,14 @@ def metric_columns(d: int, ks: tuple[int, ...]) -> list[str]:
 
 
 def _gram_unit(X: np.ndarray) -> np.ndarray:
-    """Gram matrix of row-normalised X (n, m, p); rows with zero norm give NaN."""
-    norm = np.sqrt((X * X).sum(axis=2, keepdims=True))
+    """Gram matrix of row-normalised X (n, m, p); all-zero rows give NaN.
+
+    Rows are rescaled by an exact power of two before normalisation (scale-safe norms).
+    """
+    S, _ = pow2_rescale(X)
+    norm = np.sqrt((S * S).sum(axis=2, keepdims=True))
     with np.errstate(invalid="ignore", divide="ignore"):
-        Z = X / norm
+        Z = S / norm
     return np.einsum("nip,njp->nij", Z, Z)
 
 
@@ -73,10 +79,10 @@ def pairwise_agreement(A: np.ndarray, ks: tuple[int, ...] = (3, 5, 10),
                                     np.where(~va, DEGENERATE_A, DEGENERATE_B))).astype(np.uint8)
     Af = np.where(np.isfinite(A), A, 0.0)
     M = np.abs(Af)
-    norm = np.sqrt((Af * Af).sum(axis=2))
     nonfinite = status == NON_FINITE
+    zero = status == ALL_ZERO  # the only vectors with a zero norm (scale-safe norms)
     cos_status = np.where(nonfinite[:, PAIR_I] | nonfinite[:, PAIR_J], PAIR_NON_FINITE,
-                          np.where((norm[:, PAIR_I] == 0) | (norm[:, PAIR_J] == 0), ZERO_NORM,
+                          np.where(zero[:, PAIR_I] | zero[:, PAIR_J], ZERO_NORM,
                                    PAIR_OK)).astype(np.uint8)
     out: dict[str, np.ndarray] = {"rank_status": rank_status, "cosine_status": cos_status}
     rank_ok = rank_status == PAIR_OK

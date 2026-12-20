@@ -45,21 +45,33 @@ def correlation(x: np.ndarray, y: np.ndarray, method: str = "spearman",
 
 def partial_spearman(x: np.ndarray, y: np.ndarray, z: np.ndarray,
                      min_n: int = 10) -> dict[str, object]:
-    """Spearman partial correlation of x and y controlling for z (rank-based)."""
+    """Spearman partial correlation of x and y controlling for z (rank-based).
+
+    Also returns the control correlations ``r_xz`` and ``r_yz`` and, when undefined because
+    of collinearity, ``collinear`` = ``x``, ``y`` or ``both`` (which variable is perfectly
+    monotonically associated with the control); otherwise ``collinear`` is empty.
+    """
     x, y, z = (np.asarray(v, dtype=np.float64) for v in (x, y, z))
     keep = np.isfinite(x) & np.isfinite(y) & np.isfinite(z)
     x, y, z = x[keep], y[keep], z[keep]
     n = len(x)
+    extra = {"r_xz": np.nan, "r_yz": np.nan, "collinear": ""}
     if n < min_n:
-        return {"r": np.nan, "n": n, "status": f"undefined: n < {min_n}", "perfect": False}
+        return {"r": np.nan, "n": n, "status": f"undefined: n < {min_n}", "perfect": False,
+                **extra}
     if any(np.all(v == v[0]) for v in (x, y, z)):
-        return {"r": np.nan, "n": n, "status": "undefined: constant input", "perfect": False}
+        return {"r": np.nan, "n": n, "status": "undefined: constant input", "perfect": False,
+                **extra}
     rx, ry, rz = (rankdata(v) for v in (x, y, z))
     rxy, rxz, ryz = (np.corrcoef(a, b)[0, 1] for a, b in ((rx, ry), (rx, rz), (ry, rz)))
-    if abs(rxz) >= 1 - 1e-12 or abs(ryz) >= 1 - 1e-12:
-        return {"r": np.nan, "n": n, "status": "undefined: control collinear", "perfect": False}
+    extra = {"r_xz": float(rxz), "r_yz": float(ryz), "collinear": ""}
+    cx, cy = abs(rxz) >= 1 - 1e-12, abs(ryz) >= 1 - 1e-12
+    if cx or cy:
+        extra["collinear"] = "both" if cx and cy else ("x" if cx else "y")
+        return {"r": np.nan, "n": n, "status": "undefined: control collinear", "perfect": False,
+                **extra}
     r = float(np.clip((rxy - rxz * ryz) / np.sqrt((1 - rxz ** 2) * (1 - ryz ** 2)), -1, 1))
-    return {"r": r, "n": n, "status": OK, "perfect": bool(abs(r) >= 1 - 1e-12)}
+    return {"r": r, "n": n, "status": OK, "perfect": bool(abs(r) >= 1 - 1e-12), **extra}
 
 
 # --------------------------------------------------------------------------- H1 (E1)

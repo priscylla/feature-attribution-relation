@@ -20,6 +20,7 @@ import pandas as pd
 
 from farel.agreement.pairs import METHODS, N_PAIRS, PAIRS, pair_table
 from farel.agreement.stage import FLAG_FLOAT64
+from farel.agreement.vectors import ALL_ZERO, NON_FINITE, STATUS_NAMES, VALID
 
 POLICIES = ("complete_case", "available_pairs", "flag_excluded")
 
@@ -56,6 +57,60 @@ def instance_flags(flag_frames: list[pd.DataFrame]) -> pd.DataFrame:
     any_flag = g.apply(lambda s: bool((s.to_numpy() != 0).any()))
     f64 = g.apply(lambda s: bool((s.to_numpy() & FLAG_FLOAT64).any()))
     return pd.DataFrame({"flagged": any_flag, "float64_failure": f64}).reset_index()
+
+
+def status_matrix(keys: pd.DataFrame, vd_frames: list[pd.DataFrame]) -> np.ndarray:
+    """(n, 10) vector-status codes aligned with ``keys`` (step, _instance_id), METHODS order."""
+    if len(vd_frames) != len(METHODS):
+        raise ValueError("one vector-diagnostics frame per method is required")
+    out = np.empty((len(keys), len(METHODS)), dtype=np.uint8)
+    for i, f in enumerate(vd_frames):
+        m = keys.merge(f[["step", "_instance_id", "vector_status"]],
+                       on=["step", "_instance_id"], how="left", validate="1:1")
+        if m["vector_status"].isna().any():
+            raise ValueError(f"vector diagnostics missing rows for {METHODS[i]}")
+        out[:, i] = m["vector_status"].to_numpy()
+    return out
+
+
+def exclusion_reasons(pairs: pd.DataFrame, statuses: np.ndarray,
+                      metrics: list[str]) -> pd.DataFrame:
+    """Why each complete-case exclusion happened, per (step, metric).
+
+    An instance is excluded from the complete-case mean of a metric when any of its 45 pairs
+    is undefined. The reason lists the non-valid vectors that make pairs undefined (for the
+    cosine: only all-zero and non-finite vectors), with the number of undefined pairs; with
+    q such methods, 9q - q(q-1)/2 pairs are undefined (q = 2: 17; q = 3: 24). Any undefined
+    pair not explained by a vector status is reported as ``unexplained`` (never expected).
+    Returns step, metric, reason, n_degenerate_methods, n_undefined_pairs, n_instances.
+    """
+    keys, _ = pair_blocks(pairs, metrics[0])
+    if statuses.shape != (len(keys), len(METHODS)):
+        raise ValueError("statuses are not aligned with the pair blocks")
+    pi = np.array([a for a, _ in PAIRS])
+    pj = np.array([b for _, b in PAIRS])
+    steps = keys["step"].to_numpy()
+    rows: dict[tuple, int] = {}
+    for m in metrics:
+        _, X = pair_blocks(pairs, m)
+        undefined = ~np.isfinite(X)
+        bad = statuses != VALID if m != "cosine" else np.isin(statuses, (ALL_ZERO, NON_FINITE))
+        explained = bad[:, pi] | bad[:, pj]
+        for r in np.flatnonzero(undefined.any(axis=1)):
+            deg = np.flatnonzero(bad[r])
+            parts = {}
+            for i in deg:
+                parts.setdefault(STATUS_NAMES[int(statuses[r, i])], []).append(METHODS[i])
+            reason = "; ".join(f"{k}: {'+'.join(v)}" for k, v in sorted(parts.items()))
+            if (undefined[r] & ~explained[r]).any() or (explained[r] & ~undefined[r]).any():
+                reason = f"unexplained ({reason or 'no degenerate vector'})"
+            key = (int(steps[r]), m, reason, len(deg), int(undefined[r].sum()))
+            rows[key] = rows.get(key, 0) + 1
+    return pd.DataFrame([{"step": k[0], "metric": k[1], "reason": k[2],
+                          "n_degenerate_methods": k[3], "n_undefined_pairs": k[4],
+                          "n_instances": v} for k, v in sorted(rows.items())],
+                        columns=["step", "metric", "reason", "n_degenerate_methods",
+                                 "n_undefined_pairs", "n_instances"])
 
 
 def _state_row(values: np.ndarray, n_subset: int, min_n: int) -> dict[str, object]:

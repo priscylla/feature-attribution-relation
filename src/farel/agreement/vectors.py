@@ -4,6 +4,13 @@ Statuses are mutually exclusive and assigned in this order: ``non_finite``, ``al
 ``constant_nonzero``, ``constant_magnitude``, ``valid``. Only ``valid`` vectors enter
 ranking-based agreement metrics. Diagnostics are kept for every vector, independently of
 agreement eligibility.
+
+Norms are scale-safe: each row is first rescaled by an exact power of two
+(``pow2_rescale``) so that its largest magnitude lies in [0.5, 1). Squares can then neither
+underflow to zero for a non-zero vector nor overflow, and for vectors whose plain
+computation neither underflows nor overflows the result is bitwise identical. A zero norm
+therefore occurs only for a genuinely all-zero vector. Stored attributions are never
+modified; no epsilon threshold is used.
 """
 
 from __future__ import annotations
@@ -13,6 +20,38 @@ import numpy as np
 VALID, NON_FINITE, ALL_ZERO, CONSTANT_NONZERO, CONSTANT_MAGNITUDE = 0, 1, 2, 3, 4
 STATUS_NAMES = {VALID: "valid", NON_FINITE: "non_finite", ALL_ZERO: "all_zero",
                 CONSTANT_NONZERO: "constant_nonzero", CONSTANT_MAGNITUDE: "constant_magnitude"}
+
+
+def pow2_rescale(X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Rescale the last axis of finite ``X`` by an exact power of two per row.
+
+    Returns ``(S, e)`` with ``S = X * 2**-e`` (computed with ``ldexp``, hence exact unless an
+    element is far below the row maximum and enters the subnormal range, where its share of
+    any norm or inner product is below 2**-1022) and max|S| in [0.5, 1) for every non-zero
+    row; all-zero rows get e = 0.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    mx = np.abs(X).max(axis=-1, keepdims=True) if X.shape[-1] else np.zeros((*X.shape[:-1], 1))
+    e = np.frexp(mx)[1]
+    return np.ldexp(X, -e), e
+
+
+def l2_norms(X: np.ndarray) -> np.ndarray:
+    """Scale-safe Euclidean norm along the last axis of finite ``X``.
+
+    Exact zero only for all-zero rows; ``inf`` only if the true norm exceeds the float64
+    range (about 1.8e308).
+    """
+    S, e = pow2_rescale(X)
+    with np.errstate(over="ignore"):  # inf only when the true norm is not representable
+        return np.ldexp(np.sqrt((S * S).sum(axis=-1)), e[..., 0])
+
+
+def l1_norms(X: np.ndarray) -> np.ndarray:
+    """Scale-safe L1 norm along the last axis of finite ``X`` (see ``l2_norms``)."""
+    S, e = pow2_rescale(X)
+    with np.errstate(over="ignore"):
+        return np.ldexp(np.abs(S).sum(axis=-1), e[..., 0])
 
 
 def vector_status(A: np.ndarray) -> np.ndarray:
@@ -71,13 +110,15 @@ def vector_diagnostics(A: np.ndarray, ks: tuple[int, ...] = (3, 5, 10)) -> dict[
         "n_features": np.full(n, d, dtype=np.int32),
         "n_non_finite": (~np.isfinite(A)).sum(axis=1).astype(np.int32),
         "n_zero": (A == 0).sum(axis=1).astype(np.int32),
+        # non-zero finite values below the smallest normal float64 (partial underflow)
+        "n_subnormal": ((M > 0) & (np.finfo(np.float64).tiny > M)).sum(axis=1).astype(np.int32),
     }
     out["zero_fraction"] = out["n_zero"] / d
     out["n_unique_values"] = np.where(finite_row, _n_unique(np.sort(Af, axis=1)), -1)
     out["n_unique_magnitudes"] = np.where(finite_row, _n_unique(np.sort(M, axis=1)), -1)
     nan = np.where(finite_row, 0.0, np.nan)
-    out["l1_norm"] = M.sum(axis=1) + nan
-    out["l2_norm"] = np.sqrt((Af ** 2).sum(axis=1)) + nan
+    out["l1_norm"] = l1_norms(Af) + nan
+    out["l2_norm"] = l2_norms(Af) + nan
     out["max_abs"] = M.max(axis=1) + nan
     out["magnitude_range"] = M.max(axis=1) - M.min(axis=1) + nan
     _, S, start, end = sorted_tie_structure(M)

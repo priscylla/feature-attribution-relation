@@ -16,10 +16,14 @@ protocol version). Files::
     correctness.parquet          per-class correct-vs-incorrect details (all states, FA@3)
     confidence_bands.parquet     supplementary descriptive bands (primary checkpoint)
     target_comparison.parquet    logit vs probability on matched checkpoints and instances
+                                 (defined with >= 30 matched instances; status and reason)
     coverage.parquet             eligibility by |z| bin; missingness by pair and method
+    exclusions.parquet           per (target, run, step, metric): why instances were excluded
+                                 from the complete case (non-valid vectors, undefined pairs)
     dataset_estimates.parquet    hierarchy: dataset level (counts, mean/median/Fisher)
     family_estimates.parquet     hierarchy: family level
-    family_inference.parquet     family-level summaries and tests for every estimand
+    family_inference.parquet     family-level summaries and tests for every estimand, with its
+                                 SAP §9.4 class, tags and inferential use
     hypotheses.parquet           H1, H2, H3a, H3b (Holm) and S1a-S4 (BY; BH sensitivity)
     analysis.json                configuration, protocol record, notes
 """
@@ -42,6 +46,7 @@ from farel.agreement.stage import (
     load_vector_diagnostics,
 )
 from farel.analysis.aggregation import (
+    exclusion_reasons,
     heterogeneity,
     instance_agreement,
     instance_flags,
@@ -49,7 +54,9 @@ from farel.analysis.aggregation import (
     pair_means,
     state_agreement,
     state_means_on,
+    status_matrix,
 )
+from farel.analysis.classes import classify
 from farel.analysis.estimands import (
     class_adjusted,
     confidence_bands,
@@ -67,7 +74,10 @@ from farel.seeding import derive_seed
 from farel.storage import ArtifactStore, read_json, read_parquet, write_json, write_parquet
 
 ANALYSIS_STAGE = "analyses"
-ANALYSIS_STAGE_VERSION = 2  # 2: numerical-flag exclusion applied at the state level (fix)
+# 2: numerical-flag exclusion applied at the state level (fix)
+# 3: SAP §9.4 analysis classes; >= 30 matched instances in the target comparison; exclusion
+#    reasons; partial-correlation collinearity detail (M6 corrections)
+ANALYSIS_STAGE_VERSION = 3
 LABELS = ("primary", "min_val_loss", "max_val_roc_auc", "final")
 PREDICTORS = {"abs_logit": "confidence (H3a)", "true_class_logit": "true-class logit (H3b)",
               "logit": "positive-class logit (secondary)"}
@@ -106,12 +116,6 @@ def _eval_inputs(store: ArtifactStore, evaluation_id: str) -> dict[str, Any]:
             "regime": ck[["step", "regime"]]}
 
 
-def _flags(store: ArtifactStore, vd_ids: list[str]) -> pd.DataFrame:
-    frames = [load_vector_diagnostics(store, v)[["step", "_instance_id", "numerical_flags"]]
-              for v in vd_ids]
-    return instance_flags(frames)
-
-
 def _instance_aggregates(pairs: pd.DataFrame, metric: str) -> pd.DataFrame:
     """Instance-level heterogeneity aggregates of one metric over complete-case instances."""
     keys, X = pair_blocks(pairs, metric)
@@ -137,9 +141,12 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
     d = int(meta["n_features"])
     pairs = load_agreements(store, r.agreement_id)
     ev = _eval_inputs(store, r.evaluation_id)
-    flags = _flags(store, list(r.vector_diagnostics_ids))
+    vds = [load_vector_diagnostics(store, v) for v in r.vector_diagnostics_ids]
+    flags = instance_flags([v[["step", "_instance_id", "numerical_flags"]] for v in vds])
     inst = instance_agreement(pairs, metrics).merge(flags, on=["step", "_instance_id"],
                                                     how="left", validate="1:1")
+    keys_, _ = pair_blocks(pairs, metrics[0])
+    excl = exclusion_reasons(pairs, status_matrix(keys_, vds), metrics)
     state = state_agreement(inst, None, metrics, cfg.min_instances_state)  # flags in inst
     is_fa = state["metric"].str.startswith("fa_k")
     kk = state["metric"].str.extract(r"_k(\d+)$")[0].astype(float)
@@ -165,10 +172,16 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
                 st = state[(state.metric == metric) & (state.policy == policy)]
                 for e in trajectory_estimates(st, ev["perf"], primary, cfg.min_checkpoints,
                                               cfg.min_regime_checkpoints):
+                    extra = {}
+                    if e["estimator"] == "partial_step":
+                        extra = {"control_r_performance": e["r_xz"],
+                                 "control_r_agreement": e["r_yz"],
+                                 "collinear_with_step": {"x": "performance", "y": "agreement",
+                                                         "both": "both", "": ""}[e["collinear"]]}
                     add(analysis="trajectory", metric=metric, policy=policy,
                         variant=e["variant"], estimator=e["estimator"],
                         performance=e["performance"], value=e["r"], n=e["n"],
-                        status=e["status"], perfect=e["perfect"])
+                        status=e["status"], perfect=e["perfect"], **extra)
             # matched instances: intersection of eligible instances over the compared steps
             post = [s for s in steps if s >= 1]
             sets = {"overall": post, "early": [s for s in post if s <= primary],
@@ -290,13 +303,12 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
                          "key": f"{METHODS[PAIRS[p][0]]}|{METHODS[PAIRS[p][1]]}",
                          "n": int((pairs.pair == p).sum()), "n_eligible": int(
                              (pairs.pair == p).sum() - n_bad)})
-    for method, vd in zip(METHODS, r.vector_diagnostics_ids, strict=True):
-        v = load_vector_diagnostics(store, vd)
+    for method, v in zip(METHODS, vds, strict=True):
         cov_rows.append({**keys, "kind": "method_valid_vectors", "step": -1, "key": method,
                          "n": len(v), "n_eligible": int((v.vector_status == 0).sum())})
         cov_rows.append({**keys, "kind": "method_flagged_vectors", "step": -1, "key": method,
                          "n": len(v), "n_eligible": int((v.numerical_flags == 0).sum())})
-    for df in (inst, state, pm, het, local, corr):
+    for df in (inst, state, pm, het, local, corr, excl):
         for k, v in keys.items():
             df[k] = v
     bands = pd.DataFrame(band_rows)
@@ -304,10 +316,16 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
                                             seed=r.seed)
     return {"instance": inst, "state": state, "pairs": pm, "het": het, "local": local,
             "correctness": corr, "bands": bands, "runs": runs_df,
-            "coverage": pd.DataFrame(cov_rows), "labelled": labelled}
+            "coverage": pd.DataFrame(cov_rows), "exclusions": excl, "labelled": labelled}
 
 
-def _target_comparison(res_logit: dict, res_prob: dict, run_id: str) -> pd.DataFrame:
+def _target_comparison(res_logit: dict, res_prob: dict, run_id: str,
+                       min_instances: int = 30) -> pd.DataFrame:
+    """Logit versus probability target on matched labelled checkpoints and instances.
+
+    Means and their difference are defined only with ``min_instances`` (SAP: 30) matched
+    instances; otherwise they are NaN with an explicit reason. Counts are always kept.
+    """
     il, ip = res_logit["instance"], res_prob["instance"]
     rows = []
     metrics = [c[:-4] for c in ip.columns if c.endswith("__cc")]
@@ -320,16 +338,20 @@ def _target_comparison(res_logit: dict, res_prob: dict, run_id: str) -> pd.DataF
             ea = set(a.index[np.isfinite(a[f"{m}__cc"])])
             eb = set(b.index[np.isfinite(b[f"{m}__cc"])])
             matched = sorted(ea & eb)
+            ok = len(matched) >= min_instances
             rows.append({"run_id": run_id, "checkpoint": lab, "step": step, "metric": m,
                          "n_logit_eligible": len(ea), "n_probability_eligible": len(eb),
                          "n_matched": len(matched),
-                         "mean_logit": float(a.loc[matched, f"{m}__cc"].mean()) if matched
+                         "mean_logit": float(a.loc[matched, f"{m}__cc"].mean()) if ok
                          else np.nan,
                          "mean_probability": float(b.loc[matched, f"{m}__cc"].mean())
-                         if matched else np.nan})
-    df = pd.DataFrame(rows)
-    if len(df):
-        df["difference"] = df["mean_probability"] - df["mean_logit"]
+                         if ok else np.nan,
+                         "status": "ok" if ok else
+                         f"undefined: n_matched < {min_instances}"})
+    df = pd.DataFrame(rows, columns=["run_id", "checkpoint", "step", "metric",
+                                     "n_logit_eligible", "n_probability_eligible",
+                                     "n_matched", "mean_logit", "mean_probability", "status"])
+    df["difference"] = df["mean_probability"] - df["mean_logit"]
     return df
 
 
@@ -379,6 +401,12 @@ def hypothesis_specs() -> list[dict[str, Any]]:
                         "variant": "", "estimator": "eligible_classes", "performance": "",
                         "predictor": "", "measure": "mean_diff"}}]
     return specs
+
+
+def hypothesis_index() -> dict[tuple, tuple[str, str]]:
+    """Specification tuple (SPEC_KEYS order) -> (hypothesis family, hypothesis label)."""
+    return {tuple(h["spec"][k] for k in SPEC_KEYS): (h["family"], h["hypothesis"])
+            for h in hypothesis_specs() if h["spec"] is not None}
 
 
 def hypotheses_table(inference: pd.DataFrame, cfg: AnalysisConfig) -> pd.DataFrame:
@@ -439,7 +467,7 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
         t0 = time.perf_counter()
         parts: dict[str, list[pd.DataFrame]] = {k: [] for k in (
             "instance", "state", "pairs", "het", "local", "correctness", "bands", "runs",
-            "coverage")}
+            "coverage", "exclusions")}
         comparisons = []
         by_run: dict[tuple[str, str], dict] = {}
         for r in rows.itertuples():
@@ -449,13 +477,18 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                 parts[k].append(res[k])
         for (run_id, target), res in by_run.items():
             if target == "probability" and (run_id, "logit") in by_run:
-                comparisons.append(_target_comparison(by_run[(run_id, "logit")], res, run_id))
+                comparisons.append(_target_comparison(by_run[(run_id, "logit")], res, run_id,
+                                                      config.min_instances_state))
         tables = {k: pd.concat(v, ignore_index=True) if v else pd.DataFrame()
                   for k, v in parts.items()}
         run_est = tables.pop("runs").merge(units, on="dataset_key", how="left")
         if run_est["family"].isna().any():
             raise ValueError("datasets missing from the units manifest")
         run_est["perfect"] = run_est["perfect"].astype(bool)
+        index = hypothesis_index()
+        cls = pd.DataFrame([classify(dict(zip(SPEC_KEYS, k, strict=True)), index, SPEC_KEYS)
+                            for k in run_est[SPEC_KEYS].itertuples(index=False, name=None)])
+        run_est = pd.concat([run_est.reset_index(drop=True), cls], axis=1)
         h = hierarchy(run_est, SPEC_KEYS, "value",
                       correlation=True, clip=config.fisher_clip)
         for t in h.values():  # Fisher z applies to correlations only
@@ -478,9 +511,7 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                                   config.boot_level, config.min_families)
             res["complete_runs_sign_test_p"] = cr["sign_test_p"]
             res["complete_runs_n_families"] = cr["n_families_defined"]
-            res["class"] = ("confirmatory" if spec["model"] == config.confirmatory_model
-                            else "exploratory (logistic regression)")
-            inf_rows.append({**spec, **res})
+            inf_rows.append({**spec, **res, **classify(spec, index, SPEC_KEYS)})
         inference = pd.DataFrame(inf_rows)
         hyp = hypotheses_table(inference, config)
         comparison = pd.concat(comparisons, ignore_index=True) if comparisons else pd.DataFrame()
@@ -489,6 +520,7 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                  "run_estimates": run_est, "state_local": tables["local"],
                  "correctness": tables["correctness"], "confidence_bands": tables["bands"],
                  "target_comparison": comparison, "coverage": tables["coverage"],
+                 "exclusions": tables["exclusions"],
                  "dataset_estimates": h["datasets"], "family_estimates": h["families"],
                  "family_inference": inference, "hypotheses": hyp}
         for name, df in files.items():
@@ -503,6 +535,9 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                         "p = 1 is a computational placeholder only (untestable or pending); "
                         "the raw p stays undefined (p_raw NaN) and reject is None.",
                         "Logistic regression results are exploratory (separate reference).",
+                        "Analysis classes follow SAP v2.0 §9.4 (classes.py); only the "
+                        "hypotheses table carries confirmatory (Holm) and secondary (BY) "
+                        "inference; other family-level p-values are descriptive.",
                         "Probability-target results: matched labelled checkpoints only; not "
                         "extrapolated to the trajectory.",
                         "Pilot analyses are implementation validation, not confirmatory."]},

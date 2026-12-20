@@ -1,8 +1,8 @@
 """Stages ``vector_diagnostics`` and ``agreements`` (M6, ADR-014; SAP v2.0 §3-§4).
 
 ``vector_diagnostics/<id>`` (parent: one attribution artifact)
-    diagnostics.parquet   per (step, instance): vector status, zero counts, distinct
-                          values, norms, magnitude range, tie diagnostics at each k < d,
+    diagnostics.parquet   per (step, instance): vector status, zero and subnormal counts, distinct
+                          values, scale-safe norms, magnitude range, tie diagnostics at each k < d,
                           numerical_flags (bit 1: method completeness flag; bit 2: float64
                           check failure of the model state), attribution target
     vector_diagnostics.json
@@ -39,7 +39,9 @@ from farel.ids import make_id
 from farel.storage import ArtifactStore, read_json, read_parquet, write_json, write_parquet
 
 VD_STAGE, AGR_STAGE = "vector_diagnostics", "agreements"
-VD_STAGE_VERSION, AGR_STAGE_VERSION = 1, 1
+# 2: scale-safe norms (no underflow/overflow); n_subnormal diagnostic; cosine zero-norm status
+#    only for all-zero vectors (M6 correction)
+VD_STAGE_VERSION, AGR_STAGE_VERSION = 2, 2
 FLAG_COMPLETENESS, FLAG_FLOAT64 = 1, 2
 
 

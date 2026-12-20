@@ -190,7 +190,25 @@ def test_analysis_outputs_and_hypotheses(built):
     assert len(comp) and (comp["n_matched"] <= comp["n_logit_eligible"]).all()
     fam = load_analysis_table(store, aid, "family_inference")
     assert (fam["sign_test_status"].str.startswith("untestable")).all()
-    assert set(fam["class"]) == {"confirmatory", "exploratory (logistic regression)"}
+    # SAP v2.0 §9.4 classes (correction: previously every MLP estimand was "confirmatory")
+    assert set(fam.loc[fam.model == "logistic", "class"]) == {"exploratory"}
+    mlp = fam[fam.model == "mlp"]
+    assert set(mlp["class"]) >= {"confirmatory", "secondary", "complementary", "sensitivity",
+                                 "descriptive", "descriptive_heterogeneity"}
+    conf = mlp[mlp["class"] == "confirmatory"]
+    assert sorted(conf.hypothesis) == ["H1", "H3a", "H3b"]
+    assert sorted(mlp.loc[mlp["class"] == "secondary", "hypothesis"]) == sorted(
+        h for h in hyp.hypothesis if h not in ("H1", "H2", "H3a", "H3b")
+        and not h.startswith("H2["))
+    assert (fam.loc[~fam["class"].isin(["confirmatory", "secondary"]), "inferential_use"]
+            .str.startswith("none")).all()
+    assert (comp["status"] == "ok").all() == (comp["n_matched"] >= 30).all()
+    assert {"reason", "n_undefined_pairs", "n_instances"} <= set(
+        load_analysis_table(store, aid, "exclusions").columns)
+    partial = runs[(runs.estimator == "partial_step")]
+    coll = partial["status"] == "undefined: control collinear"
+    assert (partial.loc[coll, "collinear_with_step"].isin(["performance", "agreement", "both"])
+            ).all()
     for name in ("instance_agreement", "state_pair_means", "state_heterogeneity",
                  "state_local", "correctness", "coverage", "dataset_estimates",
                  "family_estimates"):
