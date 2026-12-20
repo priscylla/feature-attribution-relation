@@ -70,3 +70,7 @@ Decided by the project lead after the M4 pilot ([docs/pilot/m4-pilot.md](../pilo
 - **Duplicate groups:** the stratified bootstrap keeps entire duplicate groups, including groups with **conflicting labels**. This is covered by a dedicated test and was verified on the pilot test partitions (all 2,000 resamples; spambase has one conflicting-label group; no group spans partitions).
 
 The [analysis protocol](../analysis-protocol.md) is updated to version 1.1. **M4 is closed.**
+
+## Note (2026-12-20): analysis protocol superseded by version 2.0
+
+The analysis protocol established by this ADR (versions 1 and 1.1) is superseded by the frozen **SAP v2.0** ([ADR-014](014-agreement-and-analysis-plan.md)). The M4 decisions recorded here are carried into v2.0 unchanged, with one deviation: hierarchical averaging of correlations is arithmetic (primary) instead of Fisher z (now a sensitivity analysis). The evaluation stage is unchanged.

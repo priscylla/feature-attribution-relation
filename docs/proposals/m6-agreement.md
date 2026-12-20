@@ -1,6 +1,8 @@
 # M6 proposal: attribution agreement and the statistical analysis plan (revision 3)
 
-**Status: revision 3 (2026-12-20), the final methodological review before M6 implementation.**
+**Status: APPROVED (2026-12-20) with the final decisions R1–R5 and one revision: Benjamini–Yekutieli (not BH) is the primary correction within every secondary family, with BH as a complementary sensitivity analysis, because the relations among FA, SA, RA and SRA do not establish BH's dependence conditions (SA and RA are not nested). The binding specification is the frozen [analysis protocol v2.0](../analysis-protocol.md) ([ADR-014](../decisions/014-agreement-and-analysis-plan.md)); where this proposal differs (§14 secondary procedures, §18.3 recommendations), the protocol prevails.**
+
+**Revision 3 (2026-12-20): the final methodological review before M6 implementation.**
 - It incorporates two sets of the project lead's decisions:
   - those of 2026-12-19, which superseded revision 1 (commit `c233ca3`);
   - those of 2026-12-20 on the open items D1–D11 of revision 2 (commit `093a4e7`).

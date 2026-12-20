@@ -15,8 +15,9 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [009](009-cache-invalidation-and-integrity.md) | Cache invalidation via stage implementation versions; artifact integrity | Accepted |
 | [010](010-attribution-libraries-and-target.md) | Attribution libraries, unified interface, primary target (positive-class logit); amendment: revised ten-method set (Feature Ablation, DeepSHAP) | Accepted (amended; method configuration pending, see M5 proposal) |
 | [011](011-models-training-and-records.md) | Models, training, checkpoints and prediction records (M3); amendment: final protocol (10,000 steps, tolerance-based selection) | Accepted (amended) |
-| [012](012-evaluation.md) | Evaluation of model states and statistical analysis protocol (M4) | Accepted (amended) |
+| [012](012-evaluation.md) | Evaluation of model states and statistical analysis protocol (M4) | Accepted (amended); protocol superseded by SAP v2.0 (ADR-014) |
 | [013](013-attribution-generation.md) | Feature-attribution generation (M5): configuration, stability criterion, escalation, numerical checks; amendment 1 (numerical corrections), amendment 2 (probability-target sensitivity design) | Accepted (amended; M5 closed 2026-12-19) |
+| [014](014-agreement-and-analysis-plan.md) | Attribution agreement (M6) and the frozen statistical analysis plan v2.0 | Accepted |
 
 ## Template
 
