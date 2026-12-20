@@ -4,6 +4,8 @@
 > - a translated probability output for confident positive predictions;
 > - a third Integrated Gradients escalation level (1,000 steps).
 >
+> **Closure, 2026-12-19.** The project lead closed M5 ([ADR-013, closure](../decisions/013-attribution-generation.md)). The probability-target sensitivity analysis is extended by design (not yet executed) to all 19 benchmark datasets at the four labelled checkpoints (ADR-013 amendment 2).
+>
 > §2.1 (IG flags) and §3 (probability target) below report the **original (version-1) results that motivated the corrections**. The corrected results are in **§9**, and the decisions taken are in §7.
 
 **Scope.** This validates the M5 implementation ([ADR-013](../decisions/013-attribution-generation.md)) on the **three approved pilot datasets**: MagicTelescope (openml-1120, d = 10), qsar-biodeg (openml-1494, d = 41) and spambase (openml-44, d = 57). It covers 18 runs (logistic regression and the MLP × seeds 0–2), ten methods and all 30 checkpoints, with the positive-class logit as the target. The probability-target sensitivity analysis covers the four labelled checkpoints.
@@ -180,7 +182,7 @@ Instance-checkpoints whose probability-target vector is exactly zero (counts at 
 - **Feature Ablation:** p₁ is exactly 1 at both the instance and its ablated copy.
 - **Reference-based methods:** these compare against reference or background points where p₁ is moderate, so they stay non-zero.
 
-**Implication.** Under the probability target, attributions for confidently classified instances are tiny in exact arithmetic (∝ e^{−|z|}). In float64 they become **exactly zero only for confident positive predictions**, which is a class-asymmetric numerical artifact. Within-instance ranks are unaffected wherever the vector is non-zero, because the error is a common factor. A zero vector is constant, however, and under the pre-registered rule an undefined Spearman ρ is scored as a conservative failure. **No change has been made.** The options are listed in §7.
+**Implication.** Under the probability target, the local gradient attributions of confidently classified instances are tiny in exact arithmetic: exactly ∝ σ(z)σ(−z) ≈ e^{−|z|} for Saliency and Input × Gradient, and approximately so for SmoothGrad and Feature Ablation while the perturbed points stay saturated. This attenuation does **not** generalise to the reference- and background-based methods, whose totals are of order 1 (scope clarified on 2026-12-19, ADR-013). In float64 they become **exactly zero only for confident positive predictions**, which is a class-asymmetric numerical artifact. Within-instance ranks are unaffected wherever the vector is non-zero, because the error is a common factor. A zero vector is constant, however, and under the pre-registered rule an undefined Spearman ρ is scored as a conservative failure. **No change has been made.** The options are listed in §7.
 
 ## 4. Caching, integrity and reproducibility
 
@@ -307,7 +309,7 @@ Raw outputs (uncommitted, `reports/generated/`):
 | All other methods | 0 | 0 |
 
 - **Remaining zero vectors:** the five remaining zero vectors come from two qsar MLP instances at step 10,000 with z = −757 and −802. That is beyond the float64 underflow of σ (|z| ≳ 745): the documented, now class-symmetric limit.
-- **Small but non-zero vectors:** vectors with max |attribution| < 1e-12 remain, in the same counts (e.g. MLP Saliency 1,249). These are genuinely tiny attributions (∝ e^{−|z|}), now computed accurately, not numerical failures.
+- **Small but non-zero vectors:** vectors with max |attribution| < 1e-12 remain, in the same counts (e.g. MLP Saliency 1,249). These are genuinely tiny local gradient attributions (for Saliency and Input × Gradient exactly ∝ σ(z)σ(−z)), now computed accurately, not numerical failures. The attenuation applies to the local gradient methods, not to every method (ADR-013 clarification, 2026-12-19).
 
 **Precision**, measured as the relative error of probability-target Saliency against σ(z)σ(−z) × the logit-target Saliency:
 

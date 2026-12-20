@@ -1,6 +1,6 @@
 # ADR-013: Feature-attribution generation (M5)
 
-- Status: Accepted. The SmoothGrad noise scale and the frozen budgets are confirmed by the protocols below; outcomes are recorded in [docs/pilot/m5-pilot.md](../pilot/m5-pilot.md).
+- Status: Accepted (amended twice; **M5 closed 2026-12-19**, see the closure section at the end). The SmoothGrad noise scale and the frozen budgets are confirmed by the protocols below; outcomes are recorded in [docs/pilot/m5-pilot.md](../pilot/m5-pilot.md).
 - Date: 2026-12-17
 - Decided by: project lead. The [M5 proposal](../proposals/m5-attribution.md) (A1–A14) was approved with the clarifications below. Implementation choices are routine and documented here.
 
@@ -199,7 +199,7 @@ The completeness gaps and tolerances are unchanged. The translation changes only
 **Remaining limitations, reported and not corrected:**
 - For |z| ≳ 745, σ(−|z|) underflows to 0 in float64. Probability-target attributions are then zero **for either class**; the limit is now symmetric.
 - A perturbed or noisy point far on the opposite side of the decision boundary (e.g. z ≪ 0 for an instance with z(x) > 0) is evaluated less precisely. Its exact contribution is ∝ e^{−|z|} and negligible next to the points near the instance.
-- Under the probability target, attributions of confidently classified instances are genuinely tiny (∝ e^{−|z|}). They are now represented accurately, but they remain small in absolute terms. Scale-free agreement metrics are unaffected; absolute-scale summaries are not.
+- Under the probability target, attributions of confidently classified instances are genuinely tiny (∝ e^{−|z|}) *(scope clarified on 2026-12-19: this holds for local gradient methods only; see "Clarification" below)*. They are now represented accurately, but they remain small in absolute terms. Scale-free agreement metrics are unaffected; absolute-scale summaries are not.
 
 **Identity:**
 - Probability-target artifact IDs include `probability_representation = "translated_if_positive_logit"`, so they are regenerated.
@@ -235,3 +235,49 @@ Details are in [m5-pilot.md §9](../pilot/m5-pilot.md).
   - The third level costs about +0.3–0.4 CPU-hours on the benchmark.
   - On the pre-registered sample, the attribution vectors at 200 and 1,000 steps agree closely: Spearman ≥ 0.988, and relative L2 distance to the 4,000-step reference ≤ 1.1% at 200 steps and ≤ 0.15% at 1,000 (random sample).
 - **Artifacts:** the 18 IG logit artifacts and 180 probability artifacts were regenerated; the 162 other logit artifacts were reused unchanged. The superseded version-1 artifacts (18 IG logit, 180 probability) remain in the store, unreachable from the current configuration, and nothing has been deleted.
+
+## Clarification (2026-12-19): scope of the exponential attenuation under the probability target
+
+The project lead asked that the statement in A1.1 ("attributions of confidently classified instances are genuinely tiny, ∝ e^{−|z|}") not be generalised to every method. Under the probability target p₁ = σ(z), with σ′(z) = σ(z)σ(−z) ≈ e^{−|z|} for large |z|:
+
+| Method | Attenuation for a confidently classified instance |
+|---|---|
+| Saliency, Input × Gradient | **Exact.** The probability-target vector is the logit-target vector times the common factor σ(z)σ(−z) (verified to ≤ 1.2e-10 on the pilot, m5-pilot §3.1). Within-vector ranks and signs are unchanged; only the scale shrinks. |
+| SmoothGrad | **Approximate.** It averages σ′(z) ∇z over noisy points, so it is attenuated only while the noisy points stay in the saturated region. A noisy point closer to the decision boundary contributes a much larger factor and is not attenuated. |
+| Feature Ablation | **Approximate and conditional.** p(x) − p(x with feature j at the reference) is tiny only when both points are saturated on the same side. When the ablation moves the logit towards the boundary, the difference is not small. |
+| Integrated Gradients, DeepLIFT, DeepSHAP, GradientSHAP, KernelSHAP | **Does not apply.** Their totals equal p(x) − p(reference), or p(x) − the background mean of p, which is of order 1 whenever the reference or background is not saturated on the same side. Their paths and coalitions pass through the non-saturated region. |
+| LIME | **Depends on the sampling neighbourhood.** The surrogate is fitted to p₁ at perturbed samples; it is attenuated only when those samples are themselves saturated. |
+
+No decision changes: the translated representation, the diagnostics and the flags are as in A1.1. The pilot report (m5-pilot §3.2 and §9.1) carries the same scoped wording.
+
+## Amendment 2 (2026-12-19): probability-target sensitivity design for the benchmark (approved by the project lead)
+
+**Decision.** The design is now:
+- **Primary attribution target:** the positive-class logit, at all 30 checkpoints.
+- **Sensitivity attribution target:** the positive-class probability (translated representation of A1.1), at the **four labelled checkpoints** of every run (primary, minimum validation loss, exact maximum validation ROC-AUC, final). These are 2–4 distinct steps per run, because labels can coincide; the pilot averaged about 2.7.
+- **Coverage:** all **19 benchmark datasets**, all ten methods. Both models are recommended (logistic regression as the separate linear reference, as for the logit target); this is listed for confirmation in the M6 proposal (item D11).
+
+**Matching.** The comparison between targets uses the same eligible instances, model states, method configurations, background samples and random perturbations wherever applicable:
+- instances and model states: the same explanation subset and the same labelled checkpoints;
+- configurations and background: identical specifications, only the target differs;
+- random numbers: seeds are derived per (seed, split, method, instance, stream) and do **not** depend on the target (`instance_seeds` in `src/farel/attribution/stage.py`), so the stochastic methods use the same draws under both targets.
+
+Targets are compared on matched checkpoints and matched instances. **Probability-target results are not extrapolated to the training trajectory:** with at most four checkpoints per run, they cannot address within-run trajectory estimands.
+
+**Unchanged:** the numerical corrections and diagnostics of amendment 1 (translated output, IG escalation 50 → 200 → 1,000, recorded `target_logit` and `p1_offset`, retained flags).
+
+**Cost estimate** (extrapolated from the pilot, where the probability target cost 8.4% of the logit target): about **6 CPU-hours** (range 4–8) and about **1.5 GB**. The benchmark attribution total becomes about **78 CPU-hours** (range 44–98) and **14–16 GB**.
+
+**Not executed.** This amendment concerns the experimental design only. The benchmark is not run until the project lead authorises it. The command already exists: `farel attribute run --target probability --labelled-only`.
+
+## Closure (2026-12-19)
+
+The project lead formally closed M5 on 2026-12-19, accepting the numerical corrections, the validation results, the remaining limitations and the attribution configurations. Kept for M6 and the benchmark:
+- all ten approved methods;
+- the frozen sampling budgets and the stability criterion;
+- the Integrated Gradients escalation 50 → 200 → 1,000 steps;
+- the translated probability representation;
+- all 30 training checkpoints (logit target);
+- all numerical diagnostics and residual failure flags.
+
+**Artifacts.** The 198 superseded version-1 artifacts (18 IG logit, 180 probability) and the 12 quarantined legacy smoke-test artifacts are kept. Nothing is deleted without the project lead's authorisation.
