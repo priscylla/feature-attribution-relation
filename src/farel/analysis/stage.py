@@ -1,0 +1,525 @@
+"""Stage ``analyses`` (M6, ADR-014): the frozen SAP v2.0 applied to an experiment.
+
+One artifact per (experiment runs, agreement artifacts, evaluations, analysis config,
+protocol version). Files::
+
+    instance_agreement.parquet   per (target, run, step, instance): complete-case and
+                                 available-pair means and valid-pair counts, flags
+    state_agreement.parquet      per (target, run, step, metric, policy): model-state
+                                 agreement, subset size, eligible/excluded counts, coverage,
+                                 status; FA_adj and k/d for FA (descriptive)
+    state_pair_means.parquet     per (target, run, step, metric, pair) over complete cases
+    state_heterogeneity.parquet  within/between, family cells, family-balanced, LOMO
+    run_estimates.parquet        every run-level estimate (H1 variants, local estimands at the
+                                 labelled checkpoints, correctness, levels, heterogeneity)
+    state_local.parquet          local estimands at every checkpoint (sensitivity/dynamics)
+    correctness.parquet          per-class correct-vs-incorrect details (all states, FA@3)
+    confidence_bands.parquet     supplementary descriptive bands (primary checkpoint)
+    target_comparison.parquet    logit vs probability on matched checkpoints and instances
+    coverage.parquet             eligibility by |z| bin; missingness by pair and method
+    dataset_estimates.parquet    hierarchy: dataset level (counts, mean/median/Fisher)
+    family_estimates.parquet     hierarchy: family level
+    family_inference.parquet     family-level summaries and tests for every estimand
+    hypotheses.parquet           H1, H2, H3a, H3b (Holm) and S1a-S4 (BY; BH sensitivity)
+    analysis.json                configuration, protocol record, notes
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from farel.agreement.pairs import METHODS, N_PAIRS, PAIRS, pair_table
+from farel.agreement.stage import (
+    AGR_STAGE,
+    load_agreement_meta,
+    load_agreements,
+    load_vector_diagnostics,
+)
+from farel.analysis.aggregation import (
+    heterogeneity,
+    instance_agreement,
+    instance_flags,
+    pair_blocks,
+    pair_means,
+    state_agreement,
+    state_means_on,
+)
+from farel.analysis.estimands import (
+    class_adjusted,
+    confidence_bands,
+    correctness_contrasts,
+    correlation,
+    trajectory_estimates,
+)
+from farel.analysis.inference import adjust, family_inference, hierarchy
+from farel.analysis.protocol import protocol_file_sha256, protocol_record
+from farel.analysis.specs import AnalysisConfig
+from farel.data.manifest import BenchmarkManifest
+from farel.evaluation.stage import load_evaluation_table
+from farel.ids import make_id
+from farel.seeding import derive_seed
+from farel.storage import ArtifactStore, read_json, read_parquet, write_json, write_parquet
+
+ANALYSIS_STAGE = "analyses"
+ANALYSIS_STAGE_VERSION = 1
+LABELS = ("primary", "min_val_loss", "max_val_roc_auc", "final")
+PREDICTORS = {"abs_logit": "confidence (H3a)", "true_class_logit": "true-class logit (H3b)",
+              "logit": "positive-class logit (secondary)"}
+NON_CORRELATION = ("level", "level_fa_adj", "correctness")
+SPEC_KEYS = ["model", "target", "analysis", "checkpoint", "metric", "policy", "variant",
+             "estimator", "performance", "predictor", "measure"]
+
+
+def dataset_units(manifest_path: str | Path) -> pd.DataFrame:
+    """Dataset family (independent unit) and origin of every benchmark dataset."""
+    m = BenchmarkManifest.from_yaml(manifest_path)
+    return pd.DataFrame([{"dataset_key": e.dataset_key, "family": e.family_id or e.dataset_key,
+                          "origin": e.data_origin} for e in m.entries])
+
+
+def analysis_id_for(rows: pd.DataFrame, config: AnalysisConfig) -> str:
+    parents = sorted(set(rows["agreement_id"]) | set(rows["evaluation_id"]))
+    return make_id("analysis", {"stage_version": ANALYSIS_STAGE_VERSION, "config": config,
+                                "protocol": protocol_record()}, parents)
+
+
+# --------------------------------------------------------------------------- per run
+
+
+def _eval_inputs(store: ArtifactStore, evaluation_id: str) -> dict[str, Any]:
+    ck = load_evaluation_table(store, evaluation_id, "checkpoints")
+    g = load_evaluation_table(store, evaluation_id, "global_metrics")
+    auc = g[(g.metric == "roc_auc") & (g.threshold == "none")].pivot(
+        index="step", columns="eval_set", values="value")
+    perf = pd.DataFrame({"step": auc.index.astype(int), "roc_auc_test": auc["test"].to_numpy(),
+                         "roc_auc_subset": auc["subset"].to_numpy()})
+    labelled = {lab: int(ck.loc[ck[f"is_{lab}"], "step"].iloc[0]) for lab in LABELS}
+    inst = load_evaluation_table(store, evaluation_id, "instances")[
+        ["_instance_id", "step", "y", "logit", "abs_logit", "true_class_logit", "correct_p0_5"]]
+    return {"perf": perf, "labelled": labelled, "instances": inst,
+            "regime": ck[["step", "regime"]]}
+
+
+def _flags(store: ArtifactStore, vd_ids: list[str]) -> pd.DataFrame:
+    frames = [load_vector_diagnostics(store, v)[["step", "_instance_id", "numerical_flags"]]
+              for v in vd_ids]
+    return instance_flags(frames)
+
+
+def _instance_aggregates(pairs: pd.DataFrame, metric: str) -> pd.DataFrame:
+    """Instance-level heterogeneity aggregates of one metric over complete-case instances."""
+    keys, X = pair_blocks(pairs, metric)
+    cc = np.isfinite(X).all(axis=1)
+    pt = pair_table()
+    cols: dict[str, np.ndarray] = {f"pair:{p}": X[:, p] for p in range(N_PAIRS)}
+    cols["within_family"] = X[:, pt["within_family"].to_numpy()].mean(axis=1)
+    cols["between_family"] = X[:, ~pt["within_family"].to_numpy()].mean(axis=1)
+    cols["family_balanced"] = X @ pt["family_balanced_weight"].to_numpy()
+    for cell, idx in pt.groupby("cell").groups.items():
+        cols[f"cell:{cell}"] = X[:, np.asarray(idx)].mean(axis=1)
+    for i, method in enumerate(METHODS):
+        keep = [p for p, (a, b) in enumerate(PAIRS) if i not in (a, b)]
+        cols[f"lomo:{method}"] = X[:, keep].mean(axis=1)
+    out = pd.DataFrame({k: np.where(cc, v, np.nan) for k, v in cols.items()})
+    return pd.concat([keys, out], axis=1)
+
+
+def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
+                  target: str) -> dict[str, pd.DataFrame]:
+    meta = load_agreement_meta(store, r.agreement_id)
+    metrics = list(meta["metric_columns"])
+    d = int(meta["n_features"])
+    pairs = load_agreements(store, r.agreement_id)
+    ev = _eval_inputs(store, r.evaluation_id)
+    flags = _flags(store, list(r.vector_diagnostics_ids))
+    inst = instance_agreement(pairs, metrics).merge(flags, on=["step", "_instance_id"],
+                                                    how="left", validate="1:1")
+    state = state_agreement(inst, flags, metrics, cfg.min_instances_state)
+    is_fa = state["metric"].str.startswith("fa_k")
+    kk = state["metric"].str.extract(r"_k(\d+)$")[0].astype(float)
+    state["chance_k_over_d"] = np.where(is_fa, kk / d, np.nan)
+    state["mean_fa_adj"] = np.where(is_fa, (state["mean"] - kk / d) / (1 - kk / d), np.nan)
+    pm = pair_means(pairs, inst, metrics)
+    het = heterogeneity(pm)
+    labelled = ev["labelled"]
+    primary = labelled["primary"]
+    steps = sorted(state["step"].unique())
+    keys = {"run_id": r.run_id, "target": target}
+    run_rows: list[dict[str, Any]] = []
+    base = {"model": r.model, "target": target, "checkpoint": "", "metric": "", "policy": "",
+            "variant": "", "estimator": "", "performance": "", "predictor": "", "measure": ""}
+
+    def add(**kw: Any) -> None:
+        run_rows.append({**base, **kw})
+
+    # H1 (trajectory; logit target only: all checkpoints are needed)
+    if target == "logit":
+        for metric in metrics:
+            for policy in ("complete_case", "available_pairs", "flag_excluded"):
+                st = state[(state.metric == metric) & (state.policy == policy)]
+                for e in trajectory_estimates(st, ev["perf"], primary, cfg.min_checkpoints,
+                                              cfg.min_regime_checkpoints):
+                    add(analysis="trajectory", metric=metric, policy=policy,
+                        variant=e["variant"], estimator=e["estimator"],
+                        performance=e["performance"], value=e["r"], n=e["n"],
+                        status=e["status"], perfect=e["perfect"])
+            # matched instances: intersection of eligible instances over the compared steps
+            post = [s for s in steps if s >= 1]
+            sets = {"overall": post, "early": [s for s in post if s <= primary],
+                    "late": [s for s in post if s > primary], "init_included": steps}
+            for variant, cset in sets.items():
+                elig = [set(inst.loc[(inst.step == s) & np.isfinite(inst[f"{metric}__cc"]),
+                                     "_instance_id"]) for s in cset]
+                matched = set.intersection(*elig) if elig else set()
+                min_pts = cfg.min_regime_checkpoints if variant in ("early", "late") \
+                    else cfg.min_checkpoints
+                if len(matched) < cfg.min_instances_state:
+                    res = {"r": np.nan, "n": len(cset), "perfect": False,
+                           "status": "undefined: matched set too small"}
+                else:
+                    ms = state_means_on(inst[inst.step.isin(cset)], metric, matched,
+                                        cfg.min_instances_state)
+                    df = ev["perf"].merge(ms, on="step")
+                    res = correlation(df["roc_auc_test"], df["mean"], "spearman", min_pts)
+                add(analysis="trajectory", metric=metric, policy="matched_instances",
+                    variant=variant, estimator="spearman", performance="roc_auc_test",
+                    value=res["r"], n=res["n"], status=res["status"], perfect=res["perfect"],
+                    n_matched=len(matched))
+        # heterogeneity of the trajectory association (descriptive)
+        for metric in ("fa_k3",) if "fa_k3" in metrics else ():
+            h = het[het.metric == metric]
+            ok = h.merge(state[(state.metric == metric) & (state.policy == "complete_case")]
+                         [["step", "status"]], on="step")
+            ok = ok[(ok.step >= 1) & (ok.status == "ok")]
+            for col in [c for c in h.columns if c not in ("step", "metric")]:
+                df = ev["perf"].merge(ok[["step", col]], on="step")
+                res = correlation(df["roc_auc_test"], df[col], "spearman", cfg.min_checkpoints)
+                add(analysis="trajectory_heterogeneity", metric=metric, policy="complete_case",
+                    variant=col, estimator="spearman", performance="roc_auc_test",
+                    value=res["r"], n=res["n"], status=res["status"], perfect=res["perfect"])
+
+    # Local estimands
+    insts = inst.merge(ev["instances"], on=["step", "_instance_id"], how="left",
+                       validate="1:1")
+    local_rows, corr_rows, band_rows = [], [], []
+    label_of = {}
+    for lab, s in labelled.items():
+        label_of.setdefault(s, []).append(lab)
+    for step in steps:
+        g = insts[insts.step == step]
+        y = g["y"].to_numpy()
+        for metric in metrics:
+            for policy in ("complete_case", "available_pairs", "flag_excluded"):
+                if policy != "complete_case" and step != primary:
+                    continue
+                col = f"{metric}__cc" if policy != "available_pairs" else f"{metric}__ap"
+                a = g[col].to_numpy(dtype=float)
+                if policy == "flag_excluded":
+                    a = np.where(g["flagged"].fillna(False).to_numpy(bool), np.nan, a)
+                for pred in PREDICTORS:
+                    for e in class_adjusted(a, g[pred].to_numpy(dtype=float), y, cfg.min_class):
+                        local_rows.append({**keys, "step": int(step), "metric": metric,
+                                           "policy": policy, "predictor": pred, **e})
+                if policy == "complete_case" and (step == primary or metric == "fa_k3"):
+                    for e in correctness_contrasts(a, g["correct_p0_5"].to_numpy(bool), y,
+                                                   cfg.min_subgroup):
+                        corr_rows.append({**keys, "step": int(step), "metric": metric, **e})
+        if step == primary and "fa_k3" in metrics:
+            for e in confidence_bands(g["fa_k3__cc"].to_numpy(float), g["abs_logit"].to_numpy(),
+                                      g["correct_p0_5"].to_numpy(bool), y, cfg.n_bands,
+                                      cfg.min_subgroup):
+                band_rows.append({**keys, "step": int(step), "metric": "fa_k3", **e})
+    local = pd.DataFrame(local_rows)
+    corr = pd.DataFrame(corr_rows)
+    for step, labs in label_of.items():
+        for lab in labs:
+            lr = local[local.step == step]
+            for e in lr.itertuples():
+                add(analysis="local", checkpoint=lab, metric=e.metric, policy=e.policy,
+                    estimator=e.estimator, predictor=e.predictor, value=e.r, n=e.n,
+                    status=e.status, perfect=e.perfect)
+            cr = corr[corr.step == step]
+            for e in cr.itertuples():
+                if e.estimator in ("eligible_classes", "both_required"):
+                    for measure in ("mean_diff", "median_diff", "cliffs_delta"):
+                        add(analysis="correctness", checkpoint=lab, metric=e.metric,
+                            policy="complete_case", estimator=e.estimator, measure=measure,
+                            value=getattr(e, measure), n=e.n_correct + e.n_incorrect,
+                            status=e.status, perfect=False, class_coverage=e.class_coverage)
+            st = state[state.step == step]
+            for e in st.itertuples():
+                add(analysis="level", checkpoint=lab, metric=e.metric, policy=e.policy,
+                    value=e.mean, n=e.n_eligible, status=e.status, perfect=False)
+                if e.metric.startswith("fa_k"):
+                    add(analysis="level_fa_adj", checkpoint=lab, metric=e.metric,
+                        policy=e.policy, value=e.mean_fa_adj, n=e.n_eligible, status=e.status,
+                        perfect=False)
+    # local heterogeneity at the primary checkpoint (FA@3, descriptive)
+    if "fa_k3" in metrics:
+        agg = _instance_aggregates(pairs, "fa_k3").merge(
+            ev["instances"], on=["step", "_instance_id"], how="left")
+        g = agg[agg.step == primary]
+        for col in [c for c in agg.columns if c.startswith(("pair:", "within", "between",
+                                                            "family_", "cell:", "lomo:"))]:
+            for pred in ("abs_logit", "true_class_logit"):
+                e = next(x for x in class_adjusted(g[col].to_numpy(float), g[pred].to_numpy(float),
+                                               g["y"].to_numpy(), cfg.min_class)
+                     if x["estimator"] == "class_weighted")
+                add(analysis="local_heterogeneity", checkpoint="primary", metric="fa_k3",
+                    policy="complete_case", variant=col, estimator="class_weighted",
+                    predictor=pred, value=e["r"], n=e["n"], status=e["status"],
+                    perfect=e["perfect"])
+    # coverage by confidence bin (FA@3 complete case) and missingness by pair / method
+    cov_rows = []
+    if "fa_k3" in metrics:
+        from farel.agreement.experiment import confidence_bin
+        b = insts.assign(bin=confidence_bin(insts["abs_logit"].to_numpy()),
+                         eligible=np.isfinite(insts["fa_k3__cc"]))
+        for (step, bin_), gg in b.groupby(["step", "bin"], observed=True):
+            cov_rows.append({**keys, "kind": "confidence_bin", "step": int(step),
+                             "key": str(bin_), "n": len(gg), "n_eligible": int(gg.eligible.sum())})
+    st_codes = pairs.groupby("pair")["rank_status"].apply(lambda s: int((s != 0).sum()))
+    for p, n_bad in st_codes.items():
+        cov_rows.append({**keys, "kind": "pair_rank_undefined", "step": -1,
+                         "key": f"{METHODS[PAIRS[p][0]]}|{METHODS[PAIRS[p][1]]}",
+                         "n": int((pairs.pair == p).sum()), "n_eligible": int(
+                             (pairs.pair == p).sum() - n_bad)})
+    for method, vd in zip(METHODS, r.vector_diagnostics_ids, strict=True):
+        v = load_vector_diagnostics(store, vd)
+        cov_rows.append({**keys, "kind": "method_valid_vectors", "step": -1, "key": method,
+                         "n": len(v), "n_eligible": int((v.vector_status == 0).sum())})
+        cov_rows.append({**keys, "kind": "method_flagged_vectors", "step": -1, "key": method,
+                         "n": len(v), "n_eligible": int((v.numerical_flags == 0).sum())})
+    for df in (inst, state, pm, het, local, corr):
+        for k, v in keys.items():
+            df[k] = v
+    bands = pd.DataFrame(band_rows)
+    runs_df = pd.DataFrame(run_rows).assign(run_id=r.run_id, dataset_key=r.dataset_key,
+                                            seed=r.seed)
+    return {"instance": inst, "state": state, "pairs": pm, "het": het, "local": local,
+            "correctness": corr, "bands": bands, "runs": runs_df,
+            "coverage": pd.DataFrame(cov_rows), "labelled": labelled}
+
+
+def _target_comparison(res_logit: dict, res_prob: dict, run_id: str) -> pd.DataFrame:
+    il, ip = res_logit["instance"], res_prob["instance"]
+    rows = []
+    metrics = [c[:-4] for c in ip.columns if c.endswith("__cc")]
+    for lab, step in res_prob["labelled"].items():
+        a = il[il.step == step].set_index("_instance_id")
+        b = ip[ip.step == step].set_index("_instance_id")
+        for m in metrics:
+            if f"{m}__cc" not in a:
+                continue
+            ea = set(a.index[np.isfinite(a[f"{m}__cc"])])
+            eb = set(b.index[np.isfinite(b[f"{m}__cc"])])
+            matched = sorted(ea & eb)
+            rows.append({"run_id": run_id, "checkpoint": lab, "step": step, "metric": m,
+                         "n_logit_eligible": len(ea), "n_probability_eligible": len(eb),
+                         "n_matched": len(matched),
+                         "mean_logit": float(a.loc[matched, f"{m}__cc"].mean()) if matched
+                         else np.nan,
+                         "mean_probability": float(b.loc[matched, f"{m}__cc"].mean())
+                         if matched else np.nan})
+    df = pd.DataFrame(rows)
+    if len(df):
+        df["difference"] = df["mean_probability"] - df["mean_logit"]
+    return df
+
+
+# --------------------------------------------------------------------------- hypotheses
+
+PRIMARY = {"model": "mlp", "target": "logit", "metric": "fa_k3", "policy": "complete_case"}
+
+
+def hypothesis_specs() -> list[dict[str, Any]]:
+    """The four confirmatory hypotheses and the six secondary families (SAP v2.0 §9)."""
+    def h1(**kw: Any) -> dict[str, Any]:
+        return {**PRIMARY, "analysis": "trajectory", "checkpoint": "", "variant": "overall",
+                "estimator": "spearman", "performance": "roc_auc_test", "predictor": "",
+                "measure": "", **kw}
+
+    def h3(pred: str, **kw: Any) -> dict[str, Any]:
+        return {**PRIMARY, "analysis": "local", "checkpoint": "primary", "variant": "",
+                "estimator": "class_weighted", "performance": "", "predictor": pred,
+                "measure": "", **kw}
+
+    specs = [
+        {"family": "primary", "hypothesis": "H1", "spec": h1()},
+        {"family": "primary", "hypothesis": "H2", "spec": None,
+         "pending": "pending: E4 not implemented"},
+        {"family": "primary", "hypothesis": "H3a", "spec": h3("abs_logit")},
+        {"family": "primary", "hypothesis": "H3b", "spec": h3("true_class_logit")},
+    ]
+    for m in ("sa_k3", "ra_k3", "sra_k3"):
+        specs.append({"family": "S1a", "hypothesis": f"H1[{m}]", "spec": h1(metric=m)})
+    specs += [{"family": "S1b", "hypothesis": "H1[early]", "spec": h1(variant="early")},
+              {"family": "S1b", "hypothesis": "H1[late]", "spec": h1(variant="late")},
+              {"family": "S1b", "hypothesis": "H1[partial_step]",
+               "spec": h1(estimator="partial_step")}]
+    for m in ("sa_k3", "ra_k3", "sra_k3"):
+        specs.append({"family": "S2", "hypothesis": f"H2[{m}]", "spec": None,
+                      "pending": "pending: E4 not implemented"})
+    for m in ("sa_k3", "ra_k3", "sra_k3"):
+        specs.append({"family": "S3a", "hypothesis": f"H3a[{m}]",
+                      "spec": h3("abs_logit", metric=m)})
+    for m in ("sa_k3", "ra_k3", "sra_k3"):
+        specs.append({"family": "S3b", "hypothesis": f"H3b[{m}]",
+                      "spec": h3("true_class_logit", metric=m)})
+    specs += [{"family": "S4", "hypothesis": "positive_class",
+               "spec": h3("logit", estimator="pooled")},
+              {"family": "S4", "hypothesis": "correct_minus_incorrect",
+               "spec": {**PRIMARY, "analysis": "correctness", "checkpoint": "primary",
+                        "variant": "", "estimator": "eligible_classes", "performance": "",
+                        "predictor": "", "measure": "mean_diff"}}]
+    return specs
+
+
+def hypotheses_table(inference: pd.DataFrame, cfg: AnalysisConfig) -> pd.DataFrame:
+    rows = []
+    for h in hypothesis_specs():
+        rec = {"family": h["family"], "hypothesis": h["hypothesis"]}
+        if h["spec"] is None:
+            rec.update(status=h["pending"], p_raw=np.nan, n_families_defined=0,
+                       mean=np.nan, median=np.nan)
+        else:
+            q = inference
+            for k, v in h["spec"].items():
+                q = q[q[k] == v]
+            if len(q) != 1:
+                rec.update(status="untestable: estimand not available", p_raw=np.nan,
+                           n_families_defined=0, mean=np.nan, median=np.nan)
+            else:
+                row = q.iloc[0]
+                rec.update(status=row["sign_test_status"], p_raw=row["sign_test_p"],
+                           n_families_defined=row["n_families_defined"], mean=row["mean"],
+                           median=row["median"], n_positive=row["n_positive"],
+                           n_negative=row["n_negative"], min_attainable_p=row["sign_test_min_p"])
+        rows.append(rec)
+    df = pd.DataFrame(rows)
+    out = []
+    for fam, g in df.groupby("family", sort=False):
+        p = [None if not np.isfinite(v) else v for v in g["p_raw"]]
+        methods = ("holm",) if fam == "primary" else ("by", "bh")
+        g = g.copy()
+        for meth in methods:
+            a = adjust(p, meth)
+            g[f"p_adjusted_{meth}"] = a["adjusted"]
+            g["p_placeholder_used"] = a["placeholder"]
+        level = cfg.alpha if fam == "primary" else cfg.q
+        main = "p_adjusted_holm" if fam == "primary" else "p_adjusted_by"
+        g["correction"] = "Holm" if fam == "primary" else "Benjamini-Yekutieli (BH sensitivity)"
+        g["reject"] = np.where(g["p_placeholder_used"], None, g[main] <= level)
+        out.append(g)
+    return pd.concat(out, ignore_index=True)
+
+
+# --------------------------------------------------------------------------- stage
+
+
+def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfig,
+                 units: pd.DataFrame) -> str:
+    """Apply SAP v2.0 to the runs in ``rows`` (one row per run and target)."""
+    rows = rows.sort_values(["target", "run_id"]).reset_index(drop=True)
+    for a in rows.agreement_id:
+        if not store.is_complete(AGR_STAGE, a):
+            raise ValueError(f"agreement artifact missing: {a}")
+    aid = analysis_id_for(rows, config)
+    sha = protocol_file_sha256()
+    if sha is not None and sha != protocol_record()["sap_sha256"]:
+        raise RuntimeError("docs/analysis-protocol.md differs from the frozen SAP v2.0")
+
+    def writer(out: Path) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        parts: dict[str, list[pd.DataFrame]] = {k: [] for k in (
+            "instance", "state", "pairs", "het", "local", "correctness", "bands", "runs",
+            "coverage")}
+        comparisons = []
+        by_run: dict[tuple[str, str], dict] = {}
+        for r in rows.itertuples():
+            res = _run_analysis(store, r, config, r.target)
+            by_run[(r.run_id, r.target)] = res
+            for k in parts:
+                parts[k].append(res[k])
+        for (run_id, target), res in by_run.items():
+            if target == "probability" and (run_id, "logit") in by_run:
+                comparisons.append(_target_comparison(by_run[(run_id, "logit")], res, run_id))
+        tables = {k: pd.concat(v, ignore_index=True) if v else pd.DataFrame()
+                  for k, v in parts.items()}
+        run_est = tables.pop("runs").merge(units, on="dataset_key", how="left")
+        if run_est["family"].isna().any():
+            raise ValueError("datasets missing from the units manifest")
+        run_est["perfect"] = run_est["perfect"].astype(bool)
+        h = hierarchy(run_est, SPEC_KEYS, "value",
+                      correlation=True, clip=config.fisher_clip)
+        for t in h.values():  # Fisher z applies to correlations only
+            t.loc[t["analysis"].isin(NON_CORRELATION), "fisher"] = np.nan
+        inf_rows = []
+        for gkey, g in h["families"].groupby(SPEC_KEYS, sort=True):
+            spec = dict(zip(SPEC_KEYS, gkey, strict=True))
+            seed = derive_seed(config.boot_seed, "family-bootstrap", json.dumps(spec,
+                                                                               sort_keys=True))
+            res = family_inference(g, "mean", config.n_boot, seed, config.boot_level,
+                                   config.min_families)
+            res["leave_one_family_out"] = json.dumps(res["leave_one_family_out"])
+            res["by_origin"] = json.dumps(res["by_origin"])
+            fis = family_inference(g, "fisher", 0, seed, config.boot_level,
+                                   config.min_families)
+            res["fisher_mean"] = fis["mean"]
+            res["mean_complete_runs"] = float(g["mean_complete_runs"].mean()) if \
+                np.isfinite(g["mean_complete_runs"]).any() else np.nan
+            cr = family_inference(g.assign(mean=g["mean_complete_runs"]), "mean", 0, seed,
+                                  config.boot_level, config.min_families)
+            res["complete_runs_sign_test_p"] = cr["sign_test_p"]
+            res["complete_runs_n_families"] = cr["n_families_defined"]
+            res["class"] = ("confirmatory" if spec["model"] == config.confirmatory_model
+                            else "exploratory (logistic regression)")
+            inf_rows.append({**spec, **res})
+        inference = pd.DataFrame(inf_rows)
+        hyp = hypotheses_table(inference, config)
+        comparison = pd.concat(comparisons, ignore_index=True) if comparisons else pd.DataFrame()
+        files = {"instance_agreement": tables["instance"], "state_agreement": tables["state"],
+                 "state_pair_means": tables["pairs"], "state_heterogeneity": tables["het"],
+                 "run_estimates": run_est, "state_local": tables["local"],
+                 "correctness": tables["correctness"], "confidence_bands": tables["bands"],
+                 "target_comparison": comparison, "coverage": tables["coverage"],
+                 "dataset_estimates": h["datasets"], "family_estimates": h["families"],
+                 "family_inference": inference, "hypotheses": hyp}
+        for name, df in files.items():
+            write_parquet(df.reset_index(drop=True), out / f"{name}.parquet")
+        write_json({"config": config, "protocol": protocol_record(),
+                    "protocol_file_sha256_at_run": sha,
+                    "runs": rows[["dataset_key", "model", "seed", "run_id", "target",
+                                  "agreement_id", "evaluation_id"]].to_dict(orient="records"),
+                    "notes": [
+                        "SAP v2.0 (frozen). Confirmatory: H1, H2, H3a, H3b (MLP, FA@3, logit, "
+                        "45-pair mean, complete case, exact sign test across families, Holm).",
+                        "p = 1 is a computational placeholder only (untestable or pending); "
+                        "the raw p stays undefined (p_raw NaN) and reject is None.",
+                        "Logistic regression results are exploratory (separate reference).",
+                        "Probability-target results: matched labelled checkpoints only; not "
+                        "extrapolated to the trajectory.",
+                        "Pilot analyses are implementation validation, not confirmatory."]},
+                   out / "analysis.json")
+        return {"n_runs": len(rows), "n_estimands": len(inference),
+                "runtime_s": round(time.perf_counter() - t0, 3)}
+
+    store.get_or_create(ANALYSIS_STAGE, aid, writer,
+                        config={"stage_version": ANALYSIS_STAGE_VERSION, "config": config,
+                                "protocol": protocol_record()},
+                        parents=sorted(set(rows["agreement_id"]) | set(rows["evaluation_id"])))
+    return aid
+
+
+def load_analysis_table(store: ArtifactStore, analysis_id: str, name: str) -> pd.DataFrame:
+    return read_parquet(store.path(ANALYSIS_STAGE, analysis_id) / f"{name}.parquet")
+
+
+def load_analysis_meta(store: ArtifactStore, analysis_id: str) -> dict[str, Any]:
+    return read_json(store.path(ANALYSIS_STAGE, analysis_id) / "analysis.json")

@@ -414,6 +414,90 @@ def _cmd_attribute_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_agreement_run(args: argparse.Namespace) -> int:
+    from farel.agreement.experiment import agreement_experiment
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    rows = agreement_experiment(cfg, store, cache, overrides, rules, target=args.target,
+                                labelled_only=args.target == "probability", progress=print)
+    print(f"{len(rows)} agreement artifacts ({int(rows.created.sum())} new)")
+    return 0
+
+
+def _cmd_agreement_report(args: argparse.Namespace) -> int:
+    from farel.agreement.experiment import (
+        agreement_experiment,
+        agreement_summary,
+        degenerate_report,
+        tie_summary,
+        vector_table,
+    )
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    rows = agreement_experiment(cfg, store, cache, overrides, rules, target=args.target,
+                                labelled_only=args.target == "probability")
+    if rows.created.any():
+        print("warning: some agreement artifacts were computed now (they were missing)")
+    vectors = vector_table(store, rows)
+    tables = {**{f"degenerate_{k}": v for k, v in degenerate_report(vectors).items()},
+              **agreement_summary(store, rows), "ties": tie_summary(vectors)}
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, df in tables.items():
+        df.to_csv(out / f"{name}_{args.target}.csv", index=False)
+    print(tables["degenerate_by_method"].query("count > 0").to_string(index=False))
+    print(f"Agreement report written to {out}")
+    return 0
+
+
+def _analysis_rows(args: argparse.Namespace):
+    import pandas as pd
+
+    from farel.agreement.experiment import agreement_experiment
+
+    cfg, store, cache, overrides, rules = _experiment_inputs(args)
+    rows = [agreement_experiment(cfg, store, cache, overrides, rules, target="logit")]
+    if args.with_probability:
+        rows.append(agreement_experiment(cfg, store, cache, overrides, rules,
+                                         target="probability", labelled_only=True))
+    return cfg, store, pd.concat(rows, ignore_index=True)
+
+
+def _cmd_analysis_run(args: argparse.Namespace) -> int:
+    from farel.analysis.stage import dataset_units, load_analysis_table, run_analysis
+
+    cfg, store, rows = _analysis_rows(args)
+    aid = run_analysis(store, rows, cfg.analysis, dataset_units(cfg.analysis.units_manifest))
+    hyp = load_analysis_table(store, aid, "hypotheses")
+    print(hyp[["family", "hypothesis", "status", "n_families_defined", "mean", "p_raw",
+               "p_placeholder_used"]].to_string(index=False))
+    print(f"analysis {aid}")
+    return 0
+
+
+def _cmd_analysis_report(args: argparse.Namespace) -> int:
+    from farel.analysis.stage import (
+        ANALYSIS_STAGE,
+        analysis_id_for,
+        dataset_units,
+        load_analysis_table,
+        run_analysis,
+    )
+
+    cfg, store, rows = _analysis_rows(args)
+    existed = store.is_complete(ANALYSIS_STAGE, analysis_id_for(
+        rows.sort_values(["target", "run_id"]), cfg.analysis))
+    aid = run_analysis(store, rows, cfg.analysis, dataset_units(cfg.analysis.units_manifest))
+    if not existed:
+        print("warning: the analysis was computed now (it was missing)")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for f in sorted(store.path(ANALYSIS_STAGE, aid).glob("*.parquet")):
+        load_analysis_table(store, aid, f.stem).to_csv(out / f"{f.stem}.csv", index=False)
+    print(f"Analysis {aid} exported to {out}")
+    return 0
+
+
 def _cmd_store_verify(args: argparse.Namespace) -> int:
     from farel.storage import ArtifactStore
 
@@ -562,6 +646,30 @@ def main(argv: list[str] | None = None) -> int:
     at_rep.add_argument("--target", choices=["logit", "probability"], default=None)
     at_rep.add_argument("--labelled-only", action="store_true")
     at_rep.set_defaults(func=_cmd_attribute_report)
+
+    agreement = sub.add_parser("agreement").add_subparsers(dest="command", required=True)
+    ag_run = agreement.add_parser("run", help="vector diagnostics and pairwise agreement (M6)")
+    _exp_args(ag_run)
+    ag_run.add_argument("--target", choices=["logit", "probability"], default="logit",
+                        help="probability: the labelled checkpoints only (sensitivity)")
+    ag_run.set_defaults(func=_cmd_agreement_run)
+    ag_rep = agreement.add_parser("report", help="degenerate vectors, ties, distributions")
+    _exp_args(ag_rep)
+    ag_rep.add_argument("--target", choices=["logit", "probability"], default="logit")
+    ag_rep.add_argument("--out", required=True)
+    ag_rep.set_defaults(func=_cmd_agreement_report)
+
+    analysis = sub.add_parser("analysis").add_subparsers(dest="command", required=True)
+    an_run = analysis.add_parser("run", help="apply the frozen SAP v2.0 (M6)")
+    _exp_args(an_run)
+    an_run.add_argument("--with-probability", action="store_true",
+                        help="include the probability-target sensitivity analysis")
+    an_run.set_defaults(func=_cmd_analysis_run)
+    an_rep = analysis.add_parser("report", help="export every analysis table to CSV")
+    _exp_args(an_rep)
+    an_rep.add_argument("--with-probability", action="store_true")
+    an_rep.add_argument("--out", required=True)
+    an_rep.set_defaults(func=_cmd_analysis_report)
 
     store = sub.add_parser("store").add_subparsers(dest="command", required=True)
     verify = store.add_parser("verify", help="recompute SHA-256 of every artifact file")

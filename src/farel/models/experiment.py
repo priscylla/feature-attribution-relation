@@ -8,6 +8,8 @@ from pathlib import Path
 import pandas as pd
 from pydantic import Field, model_validator
 
+from farel.agreement.specs import AgreementConfig
+from farel.analysis.specs import AnalysisConfig
 from farel.attribution.specs import AttributionSettings
 from farel.config import load_config
 from farel.config.base import FrozenConfig
@@ -46,6 +48,8 @@ class ExperimentConfig(FrozenConfig):
     evaluation: EvaluationConfig = EvaluationConfig()
     attribution: AttributionSettings = AttributionSettings()
     attribution_checkpoints: AttributionCheckpointSchedule = AttributionCheckpointSchedule()
+    agreement: AgreementConfig = AgreementConfig()
+    analysis: AnalysisConfig = AnalysisConfig()
 
     @model_validator(mode="after")
     def _check(self) -> ExperimentConfig:
