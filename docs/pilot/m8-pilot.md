@@ -1,0 +1,134 @@
+# M8 pilot: subset-size stability and scientific figures (2026-12-20)
+
+**Purpose.** This report validates the M8 implementation ([ADR-016](../decisions/016-visualization-and-subset-size.md)) on the three pilot datasets.
+
+**Status: pilot description and implementation validation only. These are not inferential findings.**
+- With 3 dataset families, every family-level test remains untestable (SAP: at least 6).
+- Nothing here changes N = 500, the SAP, the hypotheses or the estimands.
+- No attribution, agreement, training or evaluation was recomputed.
+
+**Provenance:**
+- code `6ff6f83` (clean tree), with the analysis `analysis-ccdff822765f` (v5);
+- 18 `subset_size` artifacts and `figures-666124d455c1`;
+- outputs and previews in `reports/generated/m8-pilot/` (not versioned).
+
+## 1. Subset-size evaluation: what it measures
+
+It measures **conditional subsampling stability relative to the existing evaluation subset**: how estimates move when computed from n of the n_eval instances already attributed.
+- MagicTelescope and spambase have n_eval = 500; qsar-biodeg has 211 (its full test set).
+- It is **not** population-level precision.
+- It cannot show that N = 500 is sufficient.
+
+**Sizes.** {50, 100, 200, 300, 400, 500}, capped and deduplicated: qsar uses {50, 100, 200, 211}.
+
+**Replicates.** 200 random replicates: one class-stratified ordering each, with nested prefixes.
+- **Seed:** dedicated (`subset_size.seed = 20261220`).
+- **Shared IDs:** identical for the MLP and logistic runs of a dataset, verified byte for byte.
+- **Canonical prefix** (b = 0): reported separately and excluded from every summary.
+
+## 2. Exact endpoint reproduction
+
+**Result.** In all 18 artifacts, the n = n_eval endpoint reproduces the existing analysis **exactly**: 520,992 values checked.
+
+**Values compared,** for SA@3, RA@3, SRA@3 and FA@3, across the canonical and random replicates:
+- the state means, eligible counts and statuses at every checkpoint;
+- the H1 estimates (full-test and subset ROC-AUC);
+- the H3a and H3b class-weighted estimates;
+- the correctness counts and class coverage.
+
+**Enforcement:**
+- any mismatch is an error;
+- a test shows that a 1e-12 perturbation is detected.
+
+## 3. Pilot stability summaries (MLP, FA@3; medians over the three seeds' per-run summaries)
+
+Deviation Δ = θ_b(n) − θ_ref over the 200 random replicates. All estimates are defined at every n (defined share 1.0), so no undefined replicates occur in the pilot. The full table is in `reports/generated/m8-pilot/subset_summary.txt`.
+
+| Dataset | Estimand | n = 50: Δ 5–95% (overlap 0.10 / 0.24) | n = 200 | n = 400 |
+|---|---|---|---|---|
+| MagicTelescope | FA@3 state mean (primary checkpoint) | −0.021 to 0.022 | −0.010 to 0.010 | −0.004 to 0.004 |
+| MagicTelescope | H1-type r (full-test AUC) | −0.16 to 0.18 | −0.05 to 0.07 | −0.03 to 0.04 |
+| MagicTelescope | H3a-type r | −0.23 to 0.19 | −0.09 to 0.09 | −0.03 to 0.04 |
+| qsar-biodeg | H1-type r | −0.20 to 0.10 | −0.03 to 0.03 (overlap 0.95) | – |
+| qsar-biodeg | H3a-type r | −0.19 to 0.18 | −0.03 to 0.03 (overlap 0.95) | – |
+| spambase | H1-type r | −0.24 to 0.24 | −0.09 to 0.09 | −0.04 to 0.04 |
+| spambase | H3a-type r | −0.23 to 0.19 | −0.09 to 0.08 | −0.03 to 0.03 |
+
+**Structural convergence.** The deviations shrink as the overlap n / n_eval grows, partly **by construction**.
+- For qsar, n = 200 already shares 95% of the reference instances.
+- Only the small-n behaviour reflects empirical stability, and even that is conditional on the existing subset.
+
+**H1 with subset ROC-AUC** (sensitivity) varies much more, because the performance series itself is recomputed on the subsample. For example, MagicTelescope at n = 50 ranges from −0.26 to 0.52.
+
+**Near-zero references** (|θ_ref| < 0.05; a descriptive flag only):
+- one spambase MLP run, for H3a and H3b;
+- its sign agreement is preserved and reported (0.50–0.77), never used to exclude.
+
+**Correctness eligibility** (≥ 30 and ≥ 30 per class) rarely holds at subsample sizes:
+- MLP MagicTelescope reaches `negative_only` from n = 300 to 400;
+- qsar and spambase are `neither` at every n, as at N = 500.
+
+## 4. Figures
+
+Previews are in `reports/generated/m8-pilot/figures/`, as PDF, PNG and source-data CSV for each figure.
+
+| Tier | Figure | Values verified |
+|---|---|---|
+| Main | M1 family-level H1 forest | 28 |
+| Main | M2 ROC-AUC and FA@3 trajectories | 810 |
+| Main | M3 RQ2 training progression (overall, initialisation included, first differences, early, late, partial on step) | 138 |
+| Main | M4 RQ3: FA@3 against \|z\| and (2y − 1)z by true class | 576 |
+| Supplementary | S1 10 × 10 method-pair FA@3 heatmap (per dataset; run → dataset → family → mean) | 405 |
+| Supplementary | S2 subset-size stability | 1,536 |
+| Supplementary | S3 SAP §9.4 sensitivity of H1 | 89 |
+| Supplementary | S4 probability-target sensitivity | 288 |
+
+**Verification.** Every plotted value is checked against tables re-read from the store: the analysis, the evaluations and the subset-size artifacts. That is 3,870 values in total. Test runs show that a single altered value is detected.
+
+**Selection, fixed before drawing:**
+- **Datasets:** all, ordered by d. With more than 6 datasets, the 0/25/50/75/100th percentiles of d, rounding positions half up.
+- **Runs:** every MLP seed is drawn, with seed min(seeds) highlighted.
+- Nothing is selected by estimate.
+
+**Labelling:**
+- every figure carries "pilot: implementation validation, not inferential", the analysis ID and the SAP version;
+- untestable family-level results are labelled as such, with no bootstrap intervals below 6 families;
+- RQ2 is described as training progression only;
+- the probability target appears only as its SAP sensitivity analysis.
+
+## 5. Reproducibility, caching and cost
+
+**Reproducibility.** All 19 M8 artifacts (18 subset-size and 1 figures) are **byte-identical** in the main store and in two fresh stores: one with 1 worker in canonical order, one with 3 workers in random order. PDF and PNG exports are byte-reproducible (tested).
+
+**Caching.** A rerun creates nothing.
+
+**Cost:**
+
+| Stage | CPU time | Peak memory | Storage |
+|---|---|---|---|
+| `subset_size` (18 artifacts) | 168 s total (≤ 11 s per run) | 0.6 GB per worker | 22 MB |
+| `figures` | 5 s | 1.4 GB | 2.3 MB |
+
+- Wall time: 54 s with 4 workers.
+- Benchmark estimate (about 190 logit runs): about 0.5 CPU-hour and about 250 MB for subset sizes; figures in minutes.
+
+## 6. Tests
+
+- **Total:** 458 offline tests pass; ruff is clean.
+- **New M8 tests (synthetic experiment):**
+  - shared and seeded orderings, the canonical order, class-proportional prefixes;
+  - exact endpoint reproduction (perturbation detected);
+  - summary statistics against replicates;
+  - undefined handling (n < 30 instances: defined share 0, reasons kept) and the near-zero flag;
+  - the figure manifest and tiers;
+  - byte-reproducible export and detection of source tampering;
+  - the dataset-selection rule;
+  - the M7 runner tests extended to the new stages (workers, order, interruption, shards).
+
+## 7. Limitations
+
+1. **Conditional stability only.** Deviations are relative to the existing subset; the reference endpoint is deterministic, and convergence near n_eval is partly structural.
+2. **Three pilot datasets.** No family-level inference. The figures demonstrate the pipeline, not results.
+3. **Outcome-independent selection.** The rule for more than 6 datasets is tested on synthetic tables only.
+4. **Cosmetic.** In S1 the one-line note sits close to the status line. Fixing it requires a figure-specification version bump, deferred.
+5. **Typesetting.** Font metrics follow matplotlib's bundled DejaVu Sans. Matching the venue's typeface is a later choice.

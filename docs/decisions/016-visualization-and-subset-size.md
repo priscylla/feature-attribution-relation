@@ -112,3 +112,25 @@ N = 500 (ADR-003), the frozen SAP v2.0, the hypotheses and the estimands are unc
 - No new attribution, agreement, training or evaluation is computed. M8 reads the existing artifacts.
 - New configuration sections (`subset_size`, `figures`) have defaults and do not alter any existing identity.
 - Pilot outputs are implementation validation and description only.
+
+## Implementation and pilot outcomes (addendum, 2026-12-20)
+
+**Code.** `6ff6f83`.
+- **Modules:** `farel.analysis.subset_size` (stage `subset_size` v1) and `farel.figures` (style, builders, stage `figures` v1, figure-specification and style version 1).
+- **Configuration:** sections `subset_size` and `figures`.
+- **Runner:** both stages run under the M7 runner.
+- **Dependency:** matplotlib 3.11.2 declared.
+
+**Routine choices made during implementation:**
+- percentile positions in the dataset-selection rule are rounded half up, explicitly (Python's `round()` rounds halves to even);
+- the M4 bins are class-specific quintiles within each run;
+- the S1 "mean over families" panel follows the SAP aggregation chain (run → dataset → family);
+- the overlap fraction is shown in S2's x tick labels.
+
+**Pilot outcomes** ([m8-pilot.md](../pilot/m8-pilot.md); validation only):
+- **Endpoint:** exact in all 18 artifacts (520,992 values).
+- **Figure sources:** all verified (3,870 values).
+- **Reproducibility:** the 19 artifacts are byte-identical across fresh stores, worker counts and orders.
+- **Eligibility:** every pilot estimate is defined at every n ≥ 50. Correctness eligibility is rare at subsample sizes.
+- **Near-zero flag:** one spambase run, flagged descriptively.
+- **Cost:** 168 CPU-s for the subset-size stage, 5 s for figures.

@@ -73,6 +73,9 @@ uv run farel pipeline run --config configs/pilot/m3.yaml --stages attribute --me
 # (the combined analysis covers every planned unit). --allow-partial analyses are labelled
 # PARTIAL in every table and export (PROVENANCE.json) and are never confirmatory.
 # Submission chain (printed only): configs/slurm/submit-pipeline.sh CONFIG
+# M8 (ADR-016): the runner also computes the subset-size stability (stage subset_size,
+# logit) and the figures (stage figures: PDF, PNG and verified source-data CSV per figure)
+uv run farel pipeline run --config configs/pilot/m3.yaml --stages subset_size figures
 
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
@@ -87,6 +90,7 @@ src/farel/
   config/        pydantic config base, YAML loading, sweep expansion
   storage/       artifact store (atomic writes, markers), parquet/json IO
   pipeline/      stage runner: planning, dry run, cost estimates, execution (M7)
+  figures/       scientific figures with verified source data (M8)
   data/          sources (OpenML, synthetic), feature typing, eligibility, discovery,
                  dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
   models/        architectures, checkpoint schedules, training runs, stable probabilities,
