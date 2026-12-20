@@ -134,6 +134,16 @@ def _execute(ctx: Context, stage: str, payload: dict[str, Any]) -> str | list[st
                             allow_partial=payload["allow_partial"],
                             chunk=cfg.pipeline.analysis_chunk,
                             units_manifest=cfg.analysis.units_manifest)
+    if stage == "subset_size":
+        from farel.analysis.subset_size import materialize_subset_size
+
+        return materialize_subset_size(store, SimpleNamespace(**payload["row"]),
+                                       payload["eval_set_id"], cfg.subset_size, cfg.analysis)
+    if stage == "figures":
+        from farel.figures.stage import materialize_figures
+
+        return materialize_figures(store, payload["analysis_id"], payload["subset_ids"],
+                                   cfg.figures)
     raise ValueError(f"unknown stage {stage}")
 
 

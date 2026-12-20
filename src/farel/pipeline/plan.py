@@ -67,7 +67,8 @@ from farel.models.training import RUN_STAGE, load_run_info, run_id_for
 from farel.storage import ArtifactStore, read_json
 
 STAGES = ("data", "train", "select", "evaluate", "background", "attribute",
-          "vector_diagnostics", "agreements", "analysis_runs", "analysis")
+          "vector_diagnostics", "agreements", "analysis_runs", "analysis", "subset_size",
+          "figures")
 STATUSES = ("cached", "ready", "waiting", "blocked", "unresolved", "unresolved_blocked",
             "excluded")
 PENDING = ("ready", "waiting", "unresolved")  # will be produced if the work proceeds
@@ -197,6 +198,7 @@ def build_plan(cfg: ExperimentConfig, store: ArtifactStore, overrides: FeatureOv
 
     per_run_rows: list[dict[str, Any]] = []
     per_run_tasks: list[Task] = []
+    subset_tasks: dict[str, Task] = {}
     for d in data.itertuples():
         dims = _dims(store, d.prepared_id, d.eval_set_id, approx[d.dataset_key])
         data_task = Task("data", {"dataset_key": d.dataset_key},
@@ -305,8 +307,29 @@ def build_plan(cfg: ExperimentConfig, store: ArtifactStore, overrides: FeatureOv
                     per_run_rows.append(row)
                 tasks += [agree, arun]
                 per_run_tasks.append(arun)
-    tasks.append(_analysis_task(cfg, store, per_run_tasks, per_run_rows, planned_units(cfg),
-                                allow_partial))
+                if target == "logit":  # M8: subset-size stability (logit only, ADR-016)
+                    if arun.artifact_id is None:
+                        st = Task("subset_size", dict(tkey), [], [arun.uid], {},
+                                  "per-run analysis unresolved", units=agr_units)
+                    else:
+                        from farel.analysis.subset_size import SUBSET_STAGE, subset_size_id_for
+
+                        sid = subset_size_id_for(arun.artifact_id, ev_id, d.eval_set_id,
+                                                 cfg.subset_size, cfg.analysis)
+                        st = Task("subset_size", dict(tkey), [(SUBSET_STAGE, sid)],
+                                  [arun.uid, evaluate.uid, data_task.uid],
+                                  {"row": {"run_id": run_id, "target": target,
+                                           "dataset_key": d.dataset_key, "model": model.kind,
+                                           "seed": seed, "analysis_run_id": arun.artifact_id,
+                                           "evaluation_id": ev_id},
+                                   "eval_set_id": d.eval_set_id}, units=agr_units)
+                    subset_tasks[run_id] = st
+                    tasks.append(st)
+    analysis = _analysis_task(cfg, store, per_run_tasks, per_run_rows, planned_units(cfg),
+                              allow_partial)
+    tasks.append(analysis)
+    if subset_tasks:
+        tasks.append(_figures_task(cfg, analysis, subset_tasks))
     return tasks
 
 
@@ -365,6 +388,31 @@ def _analysis_task(cfg: ExperimentConfig, store: ArtifactStore, per_run: list[Ta
         f"(allow_partial off)")
     return Task("analysis", key, [(ANALYSIS_STAGE, aid)], deps, payload, reason,
                 units={"complete": completeness["complete"], "n_runs": len(present)})
+
+
+def _figures_task(cfg: ExperimentConfig, analysis: Task,
+                  subset_tasks: dict[str, Task]) -> Task:
+    """Figures of the combined analysis (M8): needs the analysis and the subset-size
+    artifacts of the runs it covers."""
+    if analysis.artifact_id is None or analysis.error:
+        return Task("figures", {}, [], [analysis.uid], {}, "analysis unresolved")
+    runs = {r["run_id"] for r in analysis.payload.get("rows", []) if r["target"] == "logit"}
+    used = {r: t for r, t in subset_tasks.items() if r in runs}
+    deps = [analysis.uid, *[t.uid for t in used.values()]]
+    if any(t.artifact_id is None for t in used.values()):
+        return Task("figures", {}, [], deps, {}, "subset-size artifacts unresolved")
+    from farel.figures.specs import FigureConfig  # noqa: F401  (config type)
+
+    ids = {r: t.artifact_id for r, t in used.items()}
+    fid = _figures_id(analysis.artifact_id, list(ids.values()), cfg)
+    return Task("figures", {}, [("figures", fid)], deps,
+                {"analysis_id": analysis.artifact_id, "subset_ids": ids})
+
+
+def _figures_id(analysis_id: str, subset_ids: list[str], cfg: ExperimentConfig) -> str:
+    from farel.figures.stage import figures_id_for
+
+    return figures_id_for(analysis_id, subset_ids, cfg.figures)
 
 
 def classify(tasks: list[Task], store: ArtifactStore, selection: Selection,

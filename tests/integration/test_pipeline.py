@@ -35,6 +35,7 @@ DATASETS = [dict(source="synthetic", n_samples=400, n_features=5, n_informative=
 STAGE_DIRS = ("datasets", "splits", "prepared", "eval_sets", "runs", "selections",
               "evaluations", "backgrounds", "attributions", "vector_diagnostics", "agreements",
               ANALYSIS_RUN_STAGE, ANALYSIS_STAGE)
+M8_DIRS = ("subset_size", "figures")
 
 
 def write_experiment(root: Path) -> Path:
@@ -58,6 +59,8 @@ def write_experiment(root: Path) -> Path:
             {"method": "feature_ablation"}, {"method": "deep_shap"},
             {"method": "kernel_shap", "n_samples": 64}, {"method": "lime", "n_samples": 100}]},
         "analysis": {"n_boot": 100, "units_manifest": str(root / "units.yaml")},
+        # M8: n_eval = 32 here, so 16 and 24 exercise undefined states (< 30 instances)
+        "subset_size": {"sizes": [16, 24, 32], "replicates": 20},
     }
     (root / "experiment.yaml").write_text(yaml.safe_dump(exp))
     return root / "experiment.yaml"
@@ -69,7 +72,8 @@ def context(config: Path, store: Path) -> Context:
                    str(REPO / "configs/datasets/dataset_rules.yaml"))
 
 
-def file_hashes(store: Path, stages=STAGE_DIRS) -> dict[tuple[str, str], dict[str, str]]:
+def file_hashes(store: Path, stages=(*STAGE_DIRS, *M8_DIRS)
+                ) -> dict[tuple[str, str], dict[str, str]]:
     s = ArtifactStore(store)
     return {(st, i): {k: v["sha256"] for k, v in s.marker(st, i)["files"].items()}
             for st in stages for i in s.list_ids(st)}
@@ -295,8 +299,10 @@ def test_hypotheses_and_estimates_present(exp):
 
 # --------------------------------------------------------------------------- shards (M7 review)
 
-M67 = ("vector_diagnostics", "agreements", ANALYSIS_RUN_STAGE, ANALYSIS_STAGE)  # store
-M67_TASKS = ("vector_diagnostics", "agreements", "analysis_runs", "analysis")  # planner
+M67 = ("vector_diagnostics", "agreements", ANALYSIS_RUN_STAGE, ANALYSIS_STAGE,
+       *M8_DIRS)  # store stage names
+M67_TASKS = ("vector_diagnostics", "agreements", "analysis_runs", "analysis",
+             "subset_size", "figures")  # planner stage names
 # trained runs and backgrounds, but no selections (and hence no evaluations)
 NO_SELECTIONS = ("datasets", "splits", "prepared", "eval_sets", "runs", "backgrounds")
 
@@ -549,3 +555,153 @@ def test_partial_analysis_is_labelled_everywhere(exp, tmp_path):
     assert not any(p.name.startswith("PARTIAL__") for p in out2.iterdir())
     assert load_analysis_table(ref, exp["report"].analysis_id,
                                "state_agreement")["experiment_complete"].all()
+
+
+# --------------------------------------------------------------------------- M8
+
+def _subset_meta(store: ArtifactStore) -> dict[str, dict]:
+    from farel.analysis.subset_size import load_subset_meta
+
+    return {i: load_subset_meta(store, i) for i in store.list_ids("subset_size")}
+
+
+def test_subset_orderings_shared_seeded_and_canonical(exp):
+    from farel.analysis.specs import SubsetSizeConfig
+    from farel.analysis.subset_size import load_subset_table, orderings
+    from farel.data.pipeline import STAGE_EVAL
+
+    s = ArtifactStore(exp["store"])
+    metas = _subset_meta(s)
+    assert len(metas) == 4 and all(m["target"] == "logit" for m in metas.values())
+    by_eval: dict[str, list] = {}
+    for i, m in metas.items():
+        by_eval.setdefault(m["eval_set_id"], []).append(load_subset_table(s, i, "orderings"))
+    for frames in by_eval.values():  # both models of a dataset: identical sampled IDs
+        assert len(frames) == 2 and frames[0].equals(frames[1])
+    ev = next(iter(by_eval))
+    o = by_eval[ev][0]
+    order = read_parquet(s.path(STAGE_EVAL, ev) / "eval_order.parquet").sort_values("rank")
+    canon = o[o.b == 0].sort_values("rank")._instance_id.to_numpy()
+    assert list(canon) == [i for i in order._instance_id if i in set(canon)]
+    assert sorted(o.b.unique()) == list(range(21))  # canonical + 20 random
+    # depends only on (dedicated seed, eval_set_id, b); another seed gives other orders
+    cfg = SubsetSizeConfig(sizes=(16, 24, 32), replicates=20)
+    assert orderings(s, ev, cfg).equals(o)
+    other = orderings(s, ev, cfg.model_copy(update={"seed": 1}))
+    assert not other[other.b > 0].equals(o[o.b > 0])
+    assert other[other.b == 0].equals(o[o.b == 0])
+    # every random prefix is class-proportional within one instance
+    y = read_parquet(s.path(STAGE_EVAL, ev) / "eval_set.parquet").set_index("_instance_id")["_y"]
+    p1 = y.mean()
+    for _b, g in o[o.b > 0].groupby("b"):
+        ys = y.loc[g.sort_values("rank")._instance_id].to_numpy()
+        k = np.arange(1, len(ys) + 1)
+        assert np.all(np.abs(np.cumsum(ys) - k * p1) <= 1 + 1e-9)
+
+
+def test_subset_endpoint_and_summaries(exp):
+    from types import SimpleNamespace
+
+    from farel.analysis.specs import AnalysisConfig, SubsetSizeConfig
+    from farel.analysis.subset_size import (
+        _per_run,
+        load_subset_table,
+        summarise,
+        verify_endpoint,
+    )
+
+    s = ArtifactStore(exp["store"])
+    sid, meta = next(iter(_subset_meta(s).items()))
+    assert meta["endpoint_verification"]["exact"] and meta["sizes"] == [16, 24, 32]
+    row = SimpleNamespace(**{k: meta[k] for k in ("run_id", "target", "dataset_key", "model",
+                                                  "seed", "analysis_run_id",
+                                                  "evaluation_id")})
+    cfg = SubsetSizeConfig(sizes=(16, 24, 32), replicates=20)
+    res = _per_run(s, row, meta["eval_set_id"], cfg, AnalysisConfig())
+    assert verify_endpoint(s, row, res, AnalysisConfig())["exact"]
+    bad = dict(res)
+    reps = res["replicates"].copy()
+    i = reps.index[(reps.n == 32) & (reps.estimand == "h3a") & np.isfinite(reps.value)][0]
+    reps.loc[i, "value"] += 1e-12  # the smallest change is detected
+    bad["replicates"] = reps
+    with pytest.raises(ValueError, match="endpoint"):
+        verify_endpoint(s, row, bad, AnalysisConfig())
+    summ = load_subset_table(s, sid, "summary")
+    assert summ.equals(summarise(res, cfg))
+    # canonical replicate kept separate; 20 random replicates per row
+    assert (summ.n_replicates == 20).all()
+    r = summ[(summ.estimand == "h3a") & (summ.n == 24) & (summ.metric == "fa_k3")].iloc[0]
+    rr = res["replicates"]
+    rnd = rr[(rr.estimand == "h3a") & (rr.n == 24) & (rr.metric == "fa_k3") & (rr.b > 0)]
+    ok = rnd[np.isfinite(rnd.value)]
+    assert r.n_defined == len(ok) and r.defined_share == len(ok) / 20
+    if len(ok) and np.isfinite(r.reference):
+        assert r.dev_median == pytest.approx(np.median(ok.value - r.reference), abs=0)
+    can = rr[(rr.estimand == "h3a") & (rr.n == 24) & (rr.metric == "fa_k3") & (rr.b == 0)]
+    assert _same_float(r.canonical_value, can.value.iloc[0])
+    # n below the 30-instance minimum: undefined states, never imputed, reasons kept
+    st = summ[(summ.estimand == "state_mean") & (summ.n == 16)]
+    assert (st.defined_share == 0).all() and st.dev_median.isna().all()
+    assert st.undefined_reasons.str.contains("n_instances < 30").all()
+    end = summ[summ.n == summ.n_eval]
+    assert (end.overlap_fraction == 1).all()
+    assert np.allclose(end.dev_median.dropna(), 0) and np.allclose(end.absdev_mean.dropna(), 0)
+    # the near-zero flag is descriptive only: sign agreement is still reported
+    flagged = summ[summ.near_zero_reference & (summ.n_defined > 0)]
+    assert flagged.sign_agreement.notna().all()
+    unflagged = summ[np.isfinite(summ.reference) & (summ.reference.abs() >= 0.05)]
+    assert not unflagged.near_zero_reference.any()
+
+
+def _same_float(a, b) -> bool:
+    return (np.isnan(a) and np.isnan(b)) or a == b
+
+
+def test_figures_manifest_verification_and_reproducible_exports(exp, tmp_path, monkeypatch):
+    from farel.figures import build
+    from farel.figures.stage import load_figures_meta
+    from farel.figures.style import save
+
+    s = ArtifactStore(exp["store"])
+    (fid,) = s.list_ids("figures")
+    meta = load_figures_meta(s, fid)
+    tiers = [v["tier"] for v in meta["figures"].values()]
+    assert tiers.count("main") == 4 and tiers.count("supplementary") == 4
+    assert all(v["values_verified"] > 0 for v in meta["figures"].values())
+    assert meta["experiment_complete"] and "outcome-independent" in meta["selection_rule"]
+    for name in meta["figures"]:
+        for ext in (".pdf", ".png", ".csv"):
+            assert (s.path("figures", fid) / f"{name}{ext}").stat().st_size > 0
+    # byte-reproducible export of the same figure twice
+    inp = build.Inputs(s, exp["report"].analysis_id, meta["subset_size_ids"])
+    outs = []
+    for k in range(2):
+        fig, _, _ = build.m1_h1_forest(inp)
+        outs.append([p.read_bytes() for p in save(fig, tmp_path / f"m1_{k}")])
+    assert outs[0] == outs[1]
+    # source verification catches a value that differs from the analysis table
+    real = build._fresh
+
+    def tampered(i, name):  # H1 is undefined here (8 checkpoints): alter a status instead
+        t = real(i, name)
+        if name == "run_estimates":
+            t = t.copy()
+            t["status"] = t["status"] + " (altered)"
+        return t
+    monkeypatch.setattr(build, "_fresh", tampered)
+    with pytest.raises(build.SourceMismatch):
+        build.m1_h1_forest(build.Inputs(s, exp["report"].analysis_id,
+                                        meta["subset_size_ids"]))
+
+
+def test_dataset_selection_is_outcome_independent(exp):
+    from farel.figures.build import Inputs
+
+    inp = Inputs(ArtifactStore(exp["store"]), exp["report"].analysis_id, {}, max_datasets=6)
+    keys = [f"ds{i:02d}" for i in range(11)]
+    runs = pd.DataFrame({"dataset_key": keys, "d": [5, 7, 7, 8, 10, 12, 20, 41, 57, 200, 500],
+                         "model": "mlp", "target": "logit", "seed": 0})
+    inp._cache["runs"] = runs
+    assert inp.datasets() == ["ds00", "ds03", "ds05", "ds08", "ds10"]  # d percentiles
+    inp._cache["runs"] = runs.iloc[:4]
+    assert inp.datasets() == ["ds00", "ds01", "ds02", "ds03"]  # all, ordered by d, then key

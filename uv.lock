@@ -260,6 +260,7 @@ source = { editable = "." }
 dependencies = [
     { name = "captum" },
     { name = "lime" },
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "openml" },
     { name = "pandas" },
@@ -284,6 +285,7 @@ dev = [
 requires-dist = [
     { name = "captum", specifier = "==0.9.0" },
     { name = "lime", specifier = "==0.2.0.1" },
+    { name = "matplotlib", specifier = "==3.11.2" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "openml", specifier = ">=0.15" },
     { name = "pandas", specifier = ">=2.2" },

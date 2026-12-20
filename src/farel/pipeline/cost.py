@@ -30,7 +30,8 @@ ATTRIBUTION = {
 }
 # Per-stage fixed costs (s, MB) from pilot markers; training per run at 10,000 steps.
 FIXED = {"data": (5.0, 15.0), "background": (0.02, 0.03), "select": (0.01, 0.0),
-         "evaluate": (12.0, 1.0), "analysis": (60.0, 30.0)}
+         "evaluate": (12.0, 1.0), "analysis": (60.0, 30.0), "subset_size": (20.0, 2.0),
+         "figures": (30.0, 6.0)}
 TRAIN = {"logistic": (1.1, 5.7), "mlp": (2.5, 9.0)}
 
 

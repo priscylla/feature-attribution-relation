@@ -9,7 +9,7 @@ import pandas as pd
 from pydantic import Field, model_validator
 
 from farel.agreement.specs import AgreementConfig
-from farel.analysis.specs import AnalysisConfig
+from farel.analysis.specs import AnalysisConfig, SubsetSizeConfig
 from farel.attribution.specs import AttributionSettings
 from farel.config import load_config
 from farel.config.base import FrozenConfig
@@ -18,6 +18,7 @@ from farel.data.manifest import BenchmarkManifest
 from farel.data.pipeline import DataBuildConfig, build_data, dataset_key
 from farel.data.rules import DatasetRules
 from farel.evaluation.specs import EvaluationConfig
+from farel.figures.specs import FigureConfig
 from farel.models.selection import SELECTION_STAGE, select_run, selection_id_for
 from farel.models.specs import (
     AttributionCheckpointSchedule,
@@ -52,6 +53,8 @@ class ExperimentConfig(FrozenConfig):
     agreement: AgreementConfig = AgreementConfig()
     analysis: AnalysisConfig = AnalysisConfig()
     pipeline: PipelineSettings = PipelineSettings()  # runner only; never in an ID
+    subset_size: SubsetSizeConfig = SubsetSizeConfig()  # M8 (ADR-016)
+    figures: FigureConfig = FigureConfig()  # M8 (ADR-016)
 
     @model_validator(mode="after")
     def _check(self) -> ExperimentConfig:

@@ -28,3 +28,14 @@ class AnalysisConfig(FrozenConfig):
     alpha: float = 0.05
     q: float = 0.05
     n_bands: int = Field(default=5, ge=2)
+
+
+class SubsetSizeConfig(FrozenConfig):
+    """Nested explanation-subset size evaluation (M8, ADR-016)."""
+
+    sizes: tuple[int, ...] = (50, 100, 200, 300, 400, 500)
+    replicates: int = Field(default=200, ge=1)
+    # dedicated subsampling seed, independent of training, attribution and bootstrap seeds
+    seed: int = 20261220
+    metrics: tuple[str, ...] = ("fa_k3", "sa_k3", "ra_k3", "sra_k3")
+    near_zero_bound: float = Field(default=0.05, gt=0)  # descriptive flag only (D6)
