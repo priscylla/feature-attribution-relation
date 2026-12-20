@@ -145,3 +145,30 @@ Evidence is in [docs/pilot/m6-pilot.md](../pilot/m6-pilot.md). These are impleme
 - **Caching and reproducibility:** reruns reuse every artifact; all 398 M6 artifacts verify; every M6 artifact reproduces bitwise in a fresh store.
 - **Benchmark estimates:** agreements ≈ 1.5–2 CPU-hours, ≈ 2.7 GB in total for the M6 stages, ≈ 2 GB peak per agreement process at d = 500.
 - **Open for M7:** streaming the analysis tables for benchmark scale.
+
+## Corrections after review (addendum, 2026-12-20)
+
+The project lead reviewed the pilot and requested implementation and reporting corrections. They were made under the frozen SAP v2.0, which is unchanged. No methodological decision changed, no primary or ranking-metric estimate changed, and no correction required a new methodological decision. Code: `95419eb`. Evidence: [m6-pilot.md §11](../pilot/m6-pilot.md).
+
+- **Scale-safe norms** (`vector_diagnostics` and `agreements` stage version 2):
+  - norms are computed after an exact power-of-two rescaling, with no epsilon and no change to stored attributions;
+  - a zero norm, and therefore `zero_norm`, now means an exactly all-zero vector;
+  - results are bitwise identical wherever the plain computation neither underflows nor overflows;
+  - a new `n_subnormal` diagnostic is added.
+
+  On the pilot:
+  - **unchanged:** all ranking metrics (bitwise) and all logit cosines;
+  - **probability-target cosines:** 528 pair values change from undefined (underflow) to defined, and 15 values change by ≤ 4.8e-6;
+  - **coverage:** the minimum probability complete-case coverage is 99.53%, as the 5 genuine zero vectors imply. The earlier 97.6% came only from cosine underflow.
+- **Exclusion accounting** (`analyses` stage version 3):
+  - an `exclusions` table attributes every complete-case exclusion to its non-valid vectors, with the number of undefined pairs: 9q − q(q − 1)/2 for q degenerate methods;
+  - pilot: 17 pairs (qsar MLP seed 0, two zero vectors) and 24 pairs (seed 1, three zero vectors).
+- **Target comparison:** defined only with ≥ 30 matched instances, with a status and a reason; counts are kept.
+- **Analysis classes:** `farel.analysis.classes` assigns the SAP §9.4 class, the hypothesis label, tags and inferential use to every estimand. It replaces the erroneous "every MLP estimand is confirmatory" label.
+  - The confirmatory rows are exactly H1, H3a and H3b (H2 pending).
+  - Combinations the SAP does not list are exploratory ("anything not listed here").
+  - Agreement levels are descriptive.
+- **Partial correlation on step:** each estimate records which variable (performance, agreement or both) is collinear with step.
+  - In the pilot, all 189 undefined run-level estimates come from 3 logistic spambase training runs (performance monotone in step).
+  - The primary MLP FA@3 estimate is defined in all 9 runs.
+- **Retained artifacts:** every superseded artifact is kept in the store: vector diagnostics and agreements v1, and analyses v1 and v2.

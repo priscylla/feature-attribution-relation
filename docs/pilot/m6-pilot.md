@@ -12,6 +12,7 @@
 - The agreement artifacts were computed at `a1de125` (clean tree).
 - The analysis artifact used here was computed at `d4bdf03` (clean tree), after the fix in §6.
 - The CSV outputs are in `reports/generated/m6-pilot/` (not versioned).
+- **Corrected after review (§11):** the vector-diagnostics and agreement stages (version 2) and the analysis (version 3, `analysis-07b3693d57de`) were recomputed at `95419eb` (clean tree). Their outputs are in `reports/generated/m6-pilot-corrected/` (not versioned). Figures marked *(corrected)* below come from these artifacts; every other figure is unchanged by the corrections.
 
 ## 1. What was computed
 
@@ -19,7 +20,7 @@
 |---|---|---|---|---|
 | `vector_diagnostics` (one per attribution artifact) | 360 | 2,179,800 logit vectors + 197,980 probability vectors | 7 s | 131 MB |
 | `agreements` (one per run × target) | 36 | 9.81 M logit + 0.89 M probability pair rows | 61 s | 92 MB |
-| `analyses` (SAP v2.0) | 1 | 15 tables | 54 s | 27 MB |
+| `analyses` (SAP v2.0) | 1 | 15 tables (16 after §11) | 54 s (56 s after §11) | 27 MB (26 MB) |
 
 **Wall clock and memory** (one process, laptop):
 - agreement run, logit: 69 s, peak RSS 1.27 GB;
@@ -75,12 +76,16 @@ Counts, percentages and denominators are in `reports/generated/m6-pilot/agreemen
 | Logit | complete case | 100% / 100% | 0 |
 | Logit | available pairs | 100% / 100% | 0 |
 | Logit | numerical-flag exclusion | 96.8% / 99.85% | 0 |
-| Probability | complete case | 97.6% / 99.97% | 0 |
+| Probability | complete case | 99.53% / 99.98% *(corrected; previously 97.6% / 99.97%, see §11)* | 0 |
 | Probability | available pairs | 100% / 100% | 0 |
-| Probability | numerical-flag exclusion | 91.5% / 99.72% | 0 |
+| Probability | numerical-flag exclusion | 92.9% / 99.72% *(corrected; previously 91.5%)* | 0 |
 
 - **Missingness by pair** (logit): 0 undefined ranking metrics in all 45 pairs.
-- **Probability:** the 5 zero vectors make 24 of 45 pairs undefined for the affected instance-checkpoint, because three methods are degenerate there (3 × 9 − 3 = 24 pairs). The instance keeps 21 valid pairs under the available-pair policy.
+- **Probability** *(corrected)*: the 5 zero vectors fall on two instance-checkpoints (qsar MLP, step 10,000), with different numbers of degenerate methods. With q degenerate methods, 9q − q(q − 1)/2 pairs are undefined:
+  - seed 0: Saliency and Input × Gradient (q = 2), so **17** undefined pairs and 28 valid pairs under the available-pair policy;
+  - seed 1: Saliency, SmoothGrad and Input × Gradient (q = 3), so **24** undefined pairs and 21 valid pairs.
+
+  The earlier text gave 24 for both; that figure was correct only for seed 1. Each instance is the only complete-case exclusion of its model state, for every metric including the cosine: 210 of 211, so 99.53% coverage. The exclusion reasons are in the analysis `exclusions` table.
 - **Matched-instance sets** (intersection over the compared checkpoints): equal to the full subset in every run (211–500 instances), because no logit vector was degenerate.
 - **Correctness eligibility** (≥ 30 correct and ≥ 30 incorrect per class), at the primary checkpoint:
   - logistic regression: MagicTelescope with `both` classes in 3 of 3 runs;
@@ -112,9 +117,17 @@ Counts, percentages and denominators are in `reports/generated/m6-pilot/agreemen
 - 84 run-level estimates have |r| = 1, all in the regime-specific trajectories (MLP late 64, MLP early 8, logistic late 12), mostly with 5 checkpoints, where Spearman is coarse.
 - They are counted at every aggregation level.
 
-**Partial correlation controlling for step:**
-- undefined (`control collinear`) in 189 of 1,026 run-level estimates (18%), where ROC-AUC is strictly monotone in step;
-- kept with this status, as specified.
+**Partial correlation controlling for step** *(corrected reporting; values unchanged)*:
+- **1,026 run-level estimates.** These are 18 training runs × 15–21 metrics (by d) × 3 policies, not 1,026 independent runs.
+- **189 are undefined** (`control collinear`). All 189 come from **3 training runs**, the logistic spambase seeds 0–2, where full-test ROC-AUC is strictly monotone in step (3 × 21 metrics × 3 policies).
+- **Collinear with step:**
+  - performance only: 189;
+  - agreement only: 0;
+  - both: 0.
+
+  Agreement is never perfectly monotone in step: the largest |r_S(agreement, step)| is 0.973.
+- **Primary FA@3 specification** (MLP, logit, complete case): defined in **9 of 9 runs** (0 collinear). For logistic regression (exploratory), FA@3 complete case is undefined in 3 of 9 runs, all due to performance.
+- These cases are kept with their status, as specified. Each estimate now records which variable is collinear, and its two control correlations.
 
 **Probability versus logit target** (matched labelled checkpoints and instances; descriptive):
 - mean FA@3 differences range from −0.005 (logistic, Magic) to −0.080 (logistic, spambase);
@@ -198,7 +211,142 @@ These replace the proposal's earlier estimates (agreements 2–4 GB, diagnostics
 2. **No degenerate logit vectors.** The complete-case, matched-instance and available-pair machinery is exercised only by the probability target and by the synthetic tests.
 3. **SA⁰ and SRA⁰ equal SA and SRA in the pilot.** The zero-sign sensitivity analysis is validated by synthetic tests only.
 4. **Correctness analyses have low coverage**, as anticipated (proposal §11): only MagicTelescope has an eligible class at the primary checkpoint.
-5. **Regime-specific trajectories** with few checkpoints produce coarse and sometimes perfect correlations. The partial correlation on step is undefined in 18% of runs.
+5. **Regime-specific trajectories** with few checkpoints produce coarse and sometimes perfect correlations. The partial correlation on step is undefined for 3 of 18 training runs (all logistic spambase, performance monotone in step) and for none of the MLP runs (corrected wording; §5).
 6. **Analysis memory.** The `analyses` stage holds every run's instance table in memory (1.5 GB peak for the pilot). At about 10× the pilot volume, the benchmark analysis should stream or partition per-run tables. This is routine engineering for M7 (stage runner); the method is unchanged.
 7. **Platform.** One platform; timings come from a laptop.
 8. **Superseded artifacts.** The version-1 analysis artifact is superseded (§6) and retained, as are the M5 superseded and quarantined artifacts.
+
+## 11. Corrections after review (2026-12-20)
+
+These corrections followed the project lead's review of the pilot report. They are implementation and reporting corrections. **The frozen SAP v2.0 is unchanged.** Code is at `95419eb`, with regression tests for each item.
+
+| Stage | Version change | Corrected artifacts |
+|---|---|---|
+| `vector_diagnostics` | 1 → 2 | 360 |
+| `agreements` | 1 → 2 | 36 |
+| `analyses` | 2 → 3 | `analysis-07b3693d57de` |
+
+Every superseded artifact stays in the store, and none is deleted. Comparison outputs are in `reports/generated/m6-pilot-corrected/validation/`.
+
+### 11.1 Numerical stability of norms (defect)
+
+**Problem.** The cosine and the L1/L2 diagnostics used sqrt(Σ x²). For finite non-zero vectors with magnitudes below about 1e-154, the squares underflow to 0. This affects probability-target attributions at large |z| (MLP, step 10,000). Such valid vectors received `zero_norm` and an undefined cosine. Magnitudes above about 1e154 would overflow in the same way.
+
+**Fix.**
+- **Exact power-of-two rescaling** (`frexp`/`ldexp`) of each vector before every norm, so that the largest magnitude lies in [0.5, 1). It uses no epsilon and leaves stored attributions untouched.
+- **Genuine zeros only.** A zero norm now occurs only for an exactly all-zero vector, so `zero_norm` identifies genuine zero vectors.
+- **Unchanged elsewhere.** Wherever the plain computation neither underflows nor overflows, results are bitwise identical.
+- **New diagnostic:** `n_subnormal`, the count of entries in the subnormal range. It is 0 in every pilot vector.
+
+The 5 all-zero probability vectors remain `all_zero`: they are exact zeros in the stored attributions (upstream underflow at |z| ≥ 745, M5), not a norm artifact.
+
+**Tests:**
+- magnitudes 1e-200, 1e-170, 1e-160, 2⁻¹⁰⁰⁰, 1e30, 2⁹⁰⁰ and 1e200, and subnormal entries;
+- cosine self-similarity (+1) and antiparallel vectors (−1);
+- scale invariance with a different extreme factor per method;
+- bitwise identity under power-of-two scaling;
+- ranking metrics bitwise unchanged under extreme scaling;
+- genuine zero vectors versus subnormal vectors;
+- overflow only when the true norm exceeds the float64 range.
+
+**Effect on the pilot artifacts** (previous against corrected):
+
+| Item | Logit | Probability |
+|---|---|---|
+| Ranking metrics (FA, SA, RA, SRA, SA⁰, SRA⁰ at every k; Spearman; Kendall) and `rank_status` | bitwise identical (9.81 M rows) | bitwise identical (0.89 M rows) |
+| Cosine | bitwise identical | 528 pair values changed from undefined to defined (`zero_norm` 569 → 41; the 41 are the pairs of the two genuine zero-vector instances, 17 + 24). A further 15 previously defined values changed by ≤ 4.8e-6, where partial underflow had made the old norm slightly inaccurate. All other values are bitwise identical. |
+| Vector status counts; degenerate-vector, tie and pair-mean reports | identical (byte-identical CSVs) | identical (byte-identical CSVs) |
+| `l2_norm` diagnostic | identical | 75 vectors changed: 69 from 0 to the correct positive value, 6 slightly corrected |
+
+**Affected runs** (probability target, step 10,000 only). Cosine pairs corrected:
+
+| Dataset | Seed 0 | Seed 1 | Seed 2 |
+|---|---|---|---|
+| qsar MLP | 93 | 83 | 17 |
+| spambase MLP | 65 | 175 | 95 |
+
+### 11.2 Coverage reconciliation (reporting)
+
+**Source of the 97.6% figure.** The reported minimum of 97.6% complete-case coverage under the probability target came **only from the cosine**. In qsar MLP seed 0 at step 10,000, five instances had an undefined cosine: one genuine all-zero instance and four norm underflows (206 of 211). The ranking metrics were already at 99.53% (210 of 211), as the zero-vector count implies.
+
+**After the fix:**
+- every metric, k and policy has the minimum implied by the zero vectors alone: 99.53% in the two affected qsar MLP model states, and 100% in every other state;
+- the probability numerical-flag minimum moves from 91.5% to 92.9%, also because of the cosine;
+- the logit target is unchanged at 100% (complete case) and 96.8% (numerical-flag exclusion).
+
+**Coverage tables:** `coverage_by_state.csv` gives coverage by metric, k, target, dataset, model, seed, checkpoint (step and label) and policy.
+
+**Exclusion reasons:** a new `exclusions` table attributes every complete-case exclusion to its non-valid vectors, with the number of undefined pairs.
+- **Pilot, corrected:** exactly 2 instance-checkpoints are excluded, for every metric:
+  - `all_zero: saliency+input_x_gradient`, 17 pairs (seed 0);
+  - `all_zero: saliency+smoothgrad+input_x_gradient`, 24 pairs (seed 1).
+- **Unexplained exclusions:** 0.
+
+**Effect on the analysis**, previous v2 against corrected v3:
+- **Changed:** 18 of 33,624 state rows (probability, cosine, the three policies; eligible counts +1 to +7, means by ≤ 0.0037) and 90 of 105,306 run-level estimates (probability cosine levels and local estimates).
+- **Target comparison:** matched counts for the cosine at the final checkpoint rise, for example from 206 to 210.
+- **No ranking-metric estimate changed:** 0 of 100,140 run-level estimates.
+- **No MLP logit FA@3 estimate changed:** 0 of 3,231.
+- **Hypotheses table:** identical.
+
+### 11.3 Matched-instance minimum in the target comparison (defect)
+
+**Fix.** `_target_comparison` now requires the SAP minimum of **30 matched instances**. Below it:
+- the means and the difference are NaN;
+- the status is `undefined: n_matched < 30`;
+- the logit-eligible, probability-eligible and matched counts are always kept.
+
+**Tests:** 0, 1, 29, 30 and 31 matched instances, plus logit-ineligible instances.
+
+**Pilot:** every comparison has at least 210 matched instances, so all 1,368 rows are `ok`. No pilot value changed except the cosine rows in §11.2.
+
+### 11.4 Analysis classification (defect)
+
+**Problem.** `family_inference` labelled every MLP estimand "confirmatory": 8,591 rows.
+
+**Fix.** Classes now follow SAP v2.0 §9.4 (`farel.analysis.classes`). Each row carries:
+- its class;
+- the hypothesis label, if any;
+- every applicable tag (for example, `sensitivity: available_pairs | complementary: pearson association`);
+- its inferential use. Only confirmatory rows (Holm) and secondary rows (BY, with BH as sensitivity) support inference; every other family-level p-value is descriptive.
+
+**Pilot classes (15,250 specifications):**
+
+| Class | Rows | Content |
+|---|---|---|
+| Confirmatory | 3 | exactly H1, H3a and H3b (H2 pending) |
+| Secondary | 14 | the 14 evaluable tests of S1a, S1b, S3a, S3b and S4 |
+| Sensitivity | 8,095 | |
+| Complementary | 144 | |
+| Descriptive heterogeneity | 296 | |
+| Descriptive | 16 | MLP agreement levels at the labelled checkpoints: FA@3, SA@3, RA@3 and SRA@3 under the primary settings |
+| Exploratory | 6,682 | all 6,659 logistic-regression specifications, plus 23 MLP specifications not listed in the SAP (see below) |
+
+**Precedence when several components apply:**
+
+> exploratory (logistic regression) > exact hypothesis > descriptive heterogeneity > supplementary > sensitivity > complementary > descriptive (levels) > exploratory (not listed)
+
+**The 23 unlisted MLP specifications** are classified exploratory under the SAP's "anything not listed here" rule:
+- SA, RA and SRA crossed with the early, late or partial-step H1 variants;
+- the SA, RA and SRA correct − incorrect differences;
+- the positive-class logit with class-weighted or equal-weighted estimators, or with SA, RA or SRA.
+
+The hypothesis definitions, the hypothesis table and the correction procedures are unchanged.
+
+### 11.5 Partial-correlation reporting (reporting)
+
+See the corrected text in §5 and limitation 5. Each `partial_step` estimate now records:
+- `control_r_performance` and `control_r_agreement` (the rank correlations with step);
+- `collinear_with_step`: `performance`, `agreement` or `both`.
+
+### 11.6 Validation of the corrections
+
+| Check | Result |
+|---|---|
+| Tests | 405 offline tests pass (previously 310), including 95 new regression tests (parametrised cases counted); ruff clean |
+| Caching | rerunning all three stages creates 0 new artifacts |
+| Integrity | `farel store verify`: 1,574 artifacts (whole store, including every superseded artifact), 0 failures |
+| Reproducibility | fresh-store recomputation of the corrected stages (APFS clones of the upstream M3–M5 stages) gives the same IDs and identical SHA-256 for every file: 360 vector-diagnostics (720 files), 36 agreements (72 files), and the analysis (16 files) |
+| Cost of the corrected stages (marker durations) | vector diagnostics 7.2 s and 132 MB; agreements 61 s and 92 MB; analysis 56 s and 26 MB |
+| Wall clock and memory | agreements, logit 69 s and 1.26 GB; agreements, probability 15 s and 0.86 GB; analysis 58 s and 1.45 GB peak RSS |
+| Benchmark estimates (§9) | unchanged |
