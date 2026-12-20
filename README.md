@@ -67,6 +67,12 @@ uv run farel pipeline plan --config configs/pilot/m3.yaml --out reports/generate
 uv run farel pipeline run --config configs/pilot/m3.yaml --workers 4
 uv run farel pipeline run --config configs/pilot/m3.yaml --stages attribute --methods lime --keep-going
 # Slurm arrays (template, untested): configs/slurm/pipeline-stage-array.sbatch (--shard i/n)
+# Exit codes: 0 the assigned work is complete (or the shard is empty), 1 failed/blocked or
+# unresolvable selected work, 3 waiting on work outside the shard/selection, 130 interrupted.
+# Three levels are reported: shard state, selection complete (all shards), experiment complete
+# (the combined analysis covers every planned unit). --allow-partial analyses are labelled
+# PARTIAL in every table and export (PROVENANCE.json) and are never confirmatory.
+# Submission chain (printed only): configs/slurm/submit-pipeline.sh CONFIG
 
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```

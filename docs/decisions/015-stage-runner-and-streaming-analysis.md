@@ -142,3 +142,92 @@ The dry run writes nothing.
 6. **Thread settings and bitwise identity.** Bitwise identity across different thread settings is verified for the numpy stages only. Torch-based stages should be run with one fixed `--threads` value per experiment; the journal records it.
 7. **Leftover temporary directories** from killed writers are reported, never removed automatically.
 8. **Development provenance.** 36 `analysis_runs` artifacts in the main store were created during development, at `67fae56` with a dirty tree. They are byte-identical to fresh recomputations at `19303bf` (clean), and are kept.
+
+## Corrections after review (amendment, 2026-12-20)
+
+The lead approved M7 closure conditionally on the corrections below. They are engineering changes: the frozen SAP v2.0, hypotheses, estimands and procedures are unchanged. Code: `7cdf87e` (shards), `f285c55` (inputs and provenance). Evidence: [m7-runner.md §9](../pilot/m7-runner.md).
+
+### Completion levels and exit codes
+
+| Level | Meaning |
+|---|---|
+| **Execution** | each task ran without error (journal) |
+| **Shard state** (`shard_state`) | the invocation's *assigned* tasks: selected, resolved (with an artifact ID) and, with `--shard i/n`, in that shard. See the states below. |
+| **Selection complete** | every selected task, across all shards, is cached and none is unresolved |
+| **Experiment complete** | the combined analysis exists and its completeness record covers every planned unit |
+
+**Shard states:**
+
+| State | Condition | Exit code |
+|---|---|---|
+| `complete` | every assigned task is cached, none failed, and no selected work is unresolved | 0 |
+| `empty` | nothing assigned and no unresolved selected work | 0 |
+| `waiting` | assigned tasks wait on work outside the shard or selection, or selected work is unresolved but pending | 3 |
+| `failed` | an assigned task failed or is blocked, or selected work is `unresolved_blocked` | 1 |
+
+An interrupt exits 130.
+
+**Unresolved work.** Unresolved tasks have no identity yet, so they cannot be assigned to a shard. They count against every shard of the selection:
+- as `waiting` while their upstream is pending;
+- as `failed` when an upstream task is blocked, excluded or failed. This is the new status `unresolved_blocked`.
+
+A shard with nothing assigned but pending unresolved work is therefore `waiting`, never `empty`.
+
+**Other changes:**
+- Unknown stage or target names are rejected; they previously selected nothing.
+- The Slurm template now documents the exit codes for `afterok`, the environment and the thread variables.
+- `configs/slurm/submit-pipeline.sh` **prints** the dependent submission chain. Nothing was submitted.
+
+### Units and exact inputs (`farel.analysis.inputs`)
+
+**Unit of analysis:** (dataset_key, `condition_id`, seed, target).
+- `condition_id` = the hash of the run specification without its seed, read from the run artifact.
+- It prepares the ground for E2–E5 without implementing them.
+- Two conditions of one model kind on the same (dataset, seed, target) are refused, so they are never pooled silently.
+
+**Hard errors** (never treated as missingness):
+- duplicated planned or available units;
+- duplicated (run, target) rows;
+- unplanned units;
+- a duplicated or incomplete dataset-family mapping;
+- duplicated run-level estimates (also refused by `hierarchy()`);
+- any input-key mismatch.
+
+Only *missing* planned units make an experiment partial.
+
+**Exact Cartesian products,** with expected sets from upstream: S is the steps of the ten attribution artifacts; I is the instance IDs of their evaluation subset.
+- **Agreement rows** == S × I × 45 canonical pairs. Duplicated, unexpected and missing keys are counted separately, so a missing key cannot be masked by an extra one.
+- **Evaluation instances** are unique, and their restriction to S equals S × I.
+- **Every vector-diagnostics frame** == S × I.
+- **Identities:** methods, attribution IDs, runs, targets and evaluation parents are checked.
+
+**Enforcement.** Mismatches are refused before any computation, and uniqueness is enforced before every join.
+
+### Partial-experiment safeguards
+
+**New columns,** the exhaustive list:
+- every table of the combined analysis: `analysis_id`, `experiment_complete`, `sap_version`, plus the same fields in the parquet metadata;
+- `hypotheses`: `reportable_as_confirmatory`;
+- `run_estimates`: `condition_id`.
+
+**Partial analyses:**
+- nothing is rejected;
+- the statuses read `partial experiment: not confirmatory: …`;
+- nothing is reportable as confirmatory;
+- raw p-values are kept for diagnostics.
+
+**Exports.** `farel analysis report` writes `PROVENANCE.json`, and prefixes every file of a partial experiment with `PARTIAL__`. The runner prints a PARTIAL warning.
+
+`--allow-partial` remains, for explicitly requested development and diagnostic runs.
+
+### Versions (atomic)
+
+`analysis_runs` 1 → 2 and `analyses` 4 → 5 were changed in **one commit** (`f285c55`). The main-store artifacts were created only after that commit. The superseded `analysis_runs` v1 and `analyses` v4 artifacts are retained.
+
+### Validation (pilot)
+
+- **Equivalence.** `analysis-ccdff822765f` (v5) equals the corrected M6 analysis `analysis-07b3693d57de` in all 15 tables, after dropping exactly the new columns listed above: same remaining column order, exact equality.
+- **Reproducibility.** All 433 M6/M7 artifacts are byte-identical in three fresh stores: per-stage shards in mixed orders, concurrent shard pairs, and 4 workers. `store verify` passes, and reruns create nothing.
+- **Tests:** 454 offline and 2 network tests pass; ruff is clean.
+
+**M7 closed** on 2026-12-20 under the lead's conditional approval.

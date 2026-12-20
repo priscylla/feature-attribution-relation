@@ -134,3 +134,65 @@ See ADR-015, Consequences. In particular:
 - the Slurm template is untested;
 - torch-based stages should use one fixed `--threads` per experiment;
 - 36 `analysis_runs` artifacts in the main store were created during development (dirty tree) and are byte-identical to clean recomputations.
+
+## 9. Corrections after review and re-validation (2026-12-20)
+
+**Corrections:**
+- shard states and exit codes (`7cdf87e`);
+- exact input keys, uniqueness and partial-analysis provenance (`f285c55`, `analysis_runs` v2 and `analyses` v5 in one commit).
+
+Definitions are in the ADR-015 amendment. Outputs are in `reports/generated/m7-closure/` (not versioned).
+
+### 9.1 Equivalence with the corrected M6 analysis
+
+**Comparison.** The new combined analysis `analysis-ccdff822765f` (v5, main store, computed at `f285c55` with a clean tree) against `analysis-07b3693d57de` (v3).
+
+**Columns dropped,** and only these:
+- `analysis_id`, `experiment_complete`, `sap_version` from every table;
+- `reportable_as_confirmatory` from `hypotheses`;
+- `condition_id` from `run_estimates`.
+
+**Result.** All 15 tables are **identical**, with the remaining column names in the same order and `assert_frame_equal(check_exact=True)`. This covers every estimate, eligibility count and status, coverage, exclusion reason, class, p-value and `reject`. The hypotheses are unchanged; all are untestable with 3 families.
+
+**Synthetic integration test.** The M6 stage digests are unchanged once only the new columns are dropped; the recorded digest was refreshed after this check.
+
+**Export.** `farel analysis report` reuses the same analysis and writes `PROVENANCE.json`: complete, commit `f285c55`, clean.
+
+### 9.2 Reproducibility, shards and concurrency (fresh stores)
+
+| Store | Execution | Shard exits | Identical to main | `store verify` |
+|---|---|---|---|---|
+| R1 | per stage, shards 0/3, 1/3 and 2/3 in mixed orders (2, 0, 1 / 1, 2, 0 / 0, 2, 1 / 2, 1, 0) | all 0; analysis shards without the task are `empty` | 433 / 433 | 433 OK |
+| R2 | per stage, shards 0/2 and 1/2 running **concurrently** in one store | all 0 | 433 / 433 | 433 OK |
+| R3 | one run, 4 workers (106 s wall, 307 s CPU) | 0 | 433 / 433 | 433 OK |
+
+- A final unsharded run executes 0 tasks in R1 and R2.
+- No temporary directories are left in any store.
+- Main store: the corrections created 36 `analysis_runs` v2 artifacts and one `analyses` v5 artifact (46 s wall). The superseded v1/v4 artifacts are retained.
+
+### 9.3 Pilot edge checks
+
+| Scenario | Exit code | Reported state |
+|---|---|---|
+| Seed 2 missing (`--seeds 0 1`) | 1 | `failed`: the analysis is `unresolved_blocked` |
+| Seed 2 missing, with `--allow-partial` | 0 | `analysis-d78e117f49b0`, experiment complete: **false**; PARTIAL warning |
+| `--stages vector_diagnostics agreements analysis_runs --shard 0/2` while shard 1 is pending | 3 | `waiting`: 18 per-run analyses wait on shard 1 |
+| … after shard 1/2 has run | 0 | `complete` |
+| `--stages agreements` without attributions | 1 | `failed`: 36 blocked |
+| Analysis shards owning no task | 0 | `empty` |
+
+**Duplicates on the pilot:** a duplicated (run, target) row, a duplicated planned unit and a duplicated family mapping are each rejected with `InputError`.
+
+### 9.4 Tests
+
+- **Total:** 454 offline tests (previously 428) and 2 network tests pass; ruff is clean.
+- **New tests:**
+  - shard order, first shard alone, empty, `unresolved_blocked`, waiting, shard failure and resumption, concurrent shards (per stage and all stages), CLI exit codes, final equivalence;
+  - completion-state units;
+  - completeness-record errors (duplicates, unplanned units, condition clashes, duplicated run-target rows);
+  - unit and hierarchy guards;
+  - partial hypotheses and labelled exports;
+  - exact-key tampering: a duplicated pair, an unexpected instance or step with the counts unchanged, an evaluation duplicate, vector diagnostics swapped or from another run, each refused without writing anything;
+  - unknown stage names.
+
+**M7 is closed.**
