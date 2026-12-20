@@ -92,3 +92,15 @@ The alternatives considered and rejected are recorded in the M6 proposal:
 - the sign-flip test as the primary test;
 - Fisher-z averaging as primary;
 - BH as the primary secondary correction.
+
+## Provenance record
+
+| Item | Value |
+|---|---|
+| Protocol | [docs/analysis-protocol.md](../analysis-protocol.md), **version 2.0** |
+| Frozen on | 2026-12-20 |
+| Freeze commit | `b89611ba284c3b70a139d07ee7eb0dd2cfdb2917` ("Freeze statistical analysis plan v2.0 (ADR-014)") |
+| SHA-256 of the frozen file | `241012b6a3b464be9e06ae71451f977f31f74c4b37239dc05120c7f7839e618a` |
+| Code record | `farel.analysis.protocol` (`SAP_VERSION`, `SAP_FREEZE_COMMIT`, `SAP_SHA256`); guarded by `tests/unit/test_protocol.py` |
+
+No between-method agreement had been computed when this commit was made.
