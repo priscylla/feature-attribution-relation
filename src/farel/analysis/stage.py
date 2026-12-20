@@ -67,7 +67,7 @@ from farel.seeding import derive_seed
 from farel.storage import ArtifactStore, read_json, read_parquet, write_json, write_parquet
 
 ANALYSIS_STAGE = "analyses"
-ANALYSIS_STAGE_VERSION = 1
+ANALYSIS_STAGE_VERSION = 2  # 2: numerical-flag exclusion applied at the state level (fix)
 LABELS = ("primary", "min_val_loss", "max_val_roc_auc", "final")
 PREDICTORS = {"abs_logit": "confidence (H3a)", "true_class_logit": "true-class logit (H3b)",
               "logit": "positive-class logit (secondary)"}
@@ -140,7 +140,7 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
     flags = _flags(store, list(r.vector_diagnostics_ids))
     inst = instance_agreement(pairs, metrics).merge(flags, on=["step", "_instance_id"],
                                                     how="left", validate="1:1")
-    state = state_agreement(inst, flags, metrics, cfg.min_instances_state)
+    state = state_agreement(inst, None, metrics, cfg.min_instances_state)  # flags in inst
     is_fa = state["metric"].str.startswith("fa_k")
     kk = state["metric"].str.extract(r"_k(\d+)$")[0].astype(float)
     state["chance_k_over_d"] = np.where(is_fa, kk / d, np.nan)

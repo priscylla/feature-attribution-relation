@@ -218,6 +218,12 @@ def test_instance_and_state_aggregation_policies():
     flags.loc[flags.step == 1, "float64_failure"] = True
     f64 = state_agreement(inst, flags, ["fa_k3"]).set_index(["step", "policy"])
     assert f64.loc[(1, "flag_excluded"), "status"] == "excluded: float64 check"
+    # flags already merged into the instance table give the same result (regression test)
+    merged = inst.merge(flags.assign(float64_failure=False), on=["step", "_instance_id"])
+    st2 = state_agreement(merged, None, ["fa_k3"]).set_index(["step", "policy"])
+    assert st2.loc[(0, "flag_excluded"), "n_eligible"] == 35
+    with pytest.raises(ValueError, match="flags given twice"):
+        state_agreement(merged, flags, ["fa_k3"])
     m = state_means_on(inst, "fa_k3", set(range(0, 40, 2)), min_n=10)
     assert (m["n_subset"] == 20).all()
 

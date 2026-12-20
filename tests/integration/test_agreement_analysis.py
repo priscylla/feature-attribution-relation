@@ -166,6 +166,12 @@ def test_analysis_outputs_and_hypotheses(built):
     state = load_analysis_table(store, aid, "state_agreement")
     assert set(state.policy) == {"complete_case", "available_pairs", "flag_excluded"}
     assert {"n_subset", "n_eligible", "n_excluded", "coverage_pct", "status"} <= set(state)
+    # numerical-flag exclusion: every flagged instance-checkpoint is excluded at state level
+    inst = load_analysis_table(store, aid, "instance_agreement")
+    fx = state[(state.metric == "fa_k3") & (state.policy == "flag_excluded")]
+    n_flagged = int((inst["flagged"] & np.isfinite(inst["fa_k3__cc"])).sum())
+    assert int(fx["n_flag_excluded"].sum()) == n_flagged
+    assert int(fx["n_eligible"].sum()) == int(np.isfinite(inst["fa_k3__cc"]).sum()) - n_flagged
     fa = state[(state.metric == "fa_k3") & (state.target == "logit")]
     assert np.isfinite(fa["mean_fa_adj"]).any() and (fa["chance_k_over_d"] == 0.5).all()
     runs = load_analysis_table(store, aid, "run_estimates")

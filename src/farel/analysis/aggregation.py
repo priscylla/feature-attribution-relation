@@ -70,7 +70,13 @@ def _state_row(values: np.ndarray, n_subset: int, min_n: int) -> dict[str, objec
 
 def state_agreement(inst: pd.DataFrame, flags: pd.DataFrame | None, metrics: list[str],
                     min_n: int = 30) -> pd.DataFrame:
-    """Model-state agreement per (step, metric, policy)."""
+    """Model-state agreement per (step, metric, policy).
+
+    Flags come either from ``flags`` or from ``flagged``/``float64_failure`` columns already
+    in ``inst`` (never both: a second merge would silently suffix the columns).
+    """
+    if flags is not None and {"flagged", "float64_failure"} & set(inst.columns):
+        raise ValueError("flags given twice: inst already contains flag columns")
     df = inst if flags is None else inst.merge(flags, on=["step", "_instance_id"], how="left",
                                                validate="1:1")
     rows = []
