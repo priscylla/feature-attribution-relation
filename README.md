@@ -61,6 +61,13 @@ uv run farel agreement report --config configs/pilot/m3.yaml --out reports/gener
 uv run farel analysis run --config configs/pilot/m3.yaml --with-probability
 uv run farel analysis report --config configs/pilot/m3.yaml --with-probability --out reports/generated/m6-pilot/analysis
 
+# M7: the stage runner (ADR-015). Plan first (dry run: cached / ready / blocked work and rough
+# resource estimates; executes nothing), then run end to end; resumable after interruption.
+uv run farel pipeline plan --config configs/pilot/m3.yaml --out reports/generated/m7-runner/plan.csv
+uv run farel pipeline run --config configs/pilot/m3.yaml --workers 4
+uv run farel pipeline run --config configs/pilot/m3.yaml --stages attribute --methods lime --keep-going
+# Slurm arrays (template, untested): configs/slurm/pipeline-stage-array.sbatch (--shard i/n)
+
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
 
@@ -73,6 +80,7 @@ src/farel/
   hashing.py, ids.py, seeding.py, registry.py   content hashing, IDs, seeds, plugin registries
   config/        pydantic config base, YAML loading, sweep expansion
   storage/       artifact store (atomic writes, markers), parquet/json IO
+  pipeline/      stage runner: planning, dry run, cost estimates, execution (M7)
   data/          sources (OpenML, synthetic), feature typing, eligibility, discovery,
                  dedup, target encoding, split, eval subset, preprocessing, conditions, pipeline
   models/        architectures, checkpoint schedules, training runs, stable probabilities,
