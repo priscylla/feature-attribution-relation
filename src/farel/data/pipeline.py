@@ -94,14 +94,12 @@ def dataset_key(spec: DatasetSpec) -> str:
 # --------------------------------------------------------------------------- datasets
 
 
-def materialize_dataset(
+def _dataset_config(
     spec: DatasetSpec,
-    store: ArtifactStore,
-    cache_dir: Path,
-    typing_config: FeatureTypingConfig | None = None,
-    overrides: FeatureOverrides | None = None,
-    rules: DatasetRules | None = None,
-) -> str:
+    typing_config: FeatureTypingConfig | None,
+    overrides: FeatureOverrides | None,
+    rules: DatasetRules | None,
+) -> tuple[str, dict[str, Any], list]:
     typing_config = typing_config or FeatureTypingConfig()
     overrides = overrides or FeatureOverrides()
     rules = rules or DatasetRules(rules_version=0)
@@ -123,6 +121,34 @@ def materialize_dataset(
         # (or bumping rules_version) does not change this dataset's identity.
         "rule": rule,
     }
+    return key, config, list(ds_overrides.values())
+
+
+def dataset_id_for(
+    spec: DatasetSpec,
+    typing_config: FeatureTypingConfig | None = None,
+    overrides: FeatureOverrides | None = None,
+    rules: DatasetRules | None = None,
+) -> str:
+    """Identity of a dataset artifact, computable without building it."""
+    key, config, _ = _dataset_config(spec, typing_config, overrides, rules)
+    return make_id(key, config)
+
+
+def materialize_dataset(
+    spec: DatasetSpec,
+    store: ArtifactStore,
+    cache_dir: Path,
+    typing_config: FeatureTypingConfig | None = None,
+    overrides: FeatureOverrides | None = None,
+    rules: DatasetRules | None = None,
+) -> str:
+    typing_config = typing_config or FeatureTypingConfig()
+    overrides = overrides or FeatureOverrides()
+    rules = rules or DatasetRules(rules_version=0)
+    key, config, _ = _dataset_config(spec, typing_config, overrides, rules)
+    ds_overrides = overrides.for_dataset(key)
+    rule = rules.for_dataset(key)
     dataset_id = make_id(key, config)
 
     def writer(out: Path) -> dict[str, Any]:
@@ -250,9 +276,13 @@ def label_mapping_hash_of(store: ArtifactStore, dataset_id: str) -> str:
 # --------------------------------------------------------------------------- splits
 
 
+def split_id_for(dataset_id: str, config: SplitConfig) -> str:
+    return make_id("split", {"stage_version": STAGE_VERSIONS[STAGE_SPLITS],
+                             "config": config}, [dataset_id])
+
+
 def materialize_split(store: ArtifactStore, dataset_id: str, config: SplitConfig) -> str:
-    split_id = make_id("split", {"stage_version": STAGE_VERSIONS[STAGE_SPLITS],
-                                 "config": config}, [dataset_id])
+    split_id = split_id_for(dataset_id, config)
 
     def writer(out: Path) -> dict[str, Any]:
         table = read_parquet(store.path(STAGE_DATASETS, dataset_id) / "data.parquet")
@@ -290,11 +320,15 @@ def load_split(store: ArtifactStore, split_id: str) -> pd.DataFrame:
 # --------------------------------------------------------------------------- prepared
 
 
+def prepared_id_for(dataset_id: str, split_id: str, config: PreprocessConfig) -> str:
+    return make_id("prep", {"stage_version": STAGE_VERSIONS[STAGE_PREPARED],
+                            "config": config}, [dataset_id, split_id])
+
+
 def materialize_prepared(
     store: ArtifactStore, dataset_id: str, split_id: str, config: PreprocessConfig
 ) -> str:
-    prepared_id = make_id("prep", {"stage_version": STAGE_VERSIONS[STAGE_PREPARED],
-                                   "config": config}, [dataset_id, split_id])
+    prepared_id = prepared_id_for(dataset_id, split_id, config)
 
     def writer(out: Path) -> dict[str, Any]:
         ds = load_dataset(store, dataset_id)
@@ -364,9 +398,13 @@ def load_prepared(store: ArtifactStore, prepared_id: str) -> PreparedData:
 # --------------------------------------------------------------------------- eval subset
 
 
+def eval_set_id_for(split_id: str, config: EvalSubsetConfig) -> str:
+    return make_id("eval", {"stage_version": STAGE_VERSIONS[STAGE_EVAL],
+                            "config": config}, [split_id])
+
+
 def materialize_eval_set(store: ArtifactStore, split_id: str, config: EvalSubsetConfig) -> str:
-    eval_set_id = make_id("eval", {"stage_version": STAGE_VERSIONS[STAGE_EVAL],
-                                   "config": config}, [split_id])
+    eval_set_id = eval_set_id_for(split_id, config)
 
     def writer(out: Path) -> dict[str, Any]:
         split = load_split(store, split_id).rename(columns={ID_COL: "instance_id", Y_COL: "y"})
@@ -403,6 +441,24 @@ def load_eval_set(
 
 
 # --------------------------------------------------------------------------- driver
+
+
+def planned_data_ids(
+    config: DataBuildConfig,
+    overrides: FeatureOverrides | None = None,
+    rules: DatasetRules | None = None,
+) -> pd.DataFrame:
+    """The IDs ``build_data`` would produce, computed without building anything."""
+    rows = []
+    for spec in config.datasets:
+        dataset_id = dataset_id_for(spec, config.typing, overrides, rules)
+        for split_cfg in config.splits:
+            split_id = split_id_for(dataset_id, split_cfg)
+            rows.append({"dataset_key": dataset_key(spec), "dataset_id": dataset_id,
+                         "split_id": split_id,
+                         "prepared_id": prepared_id_for(dataset_id, split_id, config.preprocess),
+                         "eval_set_id": eval_set_id_for(split_id, config.eval_subset)})
+    return pd.DataFrame(rows)
 
 
 def build_data(

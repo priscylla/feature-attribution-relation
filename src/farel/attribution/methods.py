@@ -59,7 +59,12 @@ ADAPTERS: Registry[Adapter] = Registry("attribution method")
 
 
 def _t(x: np.ndarray) -> torch.Tensor:
-    return torch.as_tensor(np.asarray(x, dtype=np.float64))
+    # Read-only arrays (e.g. backed by parquet buffers) are copied: torch would otherwise
+    # emit a once-per-process "non-writable array" warning, so the warnings recorded in an
+    # artifact would depend on what the process ran before (M7: runner determinism).
+    # Values are unchanged.
+    a = np.asarray(x, dtype=np.float64)
+    return torch.as_tensor(a if a.flags.writeable else a.copy())
 
 
 def _np(t: torch.Tensor) -> np.ndarray:

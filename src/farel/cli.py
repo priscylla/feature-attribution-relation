@@ -463,11 +463,22 @@ def _analysis_rows(args: argparse.Namespace):
     return cfg, store, pd.concat(rows, ignore_index=True)
 
 
+def _run_analysis_cli(cfg, store, rows) -> str:
+    from farel.analysis.stage import dataset_units, run_analysis
+
+    # every run of the experiment is required by agreement_experiment, so the planned set
+    # equals the rows (targets as requested); the pipeline runner plans it from the config
+    return run_analysis(store, rows, cfg.analysis, dataset_units(cfg.analysis.units_manifest),
+                        planned=rows[["dataset_key", "model", "seed", "target"]],
+                        chunk=cfg.pipeline.analysis_chunk,
+                        units_manifest=cfg.analysis.units_manifest)
+
+
 def _cmd_analysis_run(args: argparse.Namespace) -> int:
-    from farel.analysis.stage import dataset_units, load_analysis_table, run_analysis
+    from farel.analysis.stage import load_analysis_table
 
     cfg, store, rows = _analysis_rows(args)
-    aid = run_analysis(store, rows, cfg.analysis, dataset_units(cfg.analysis.units_manifest))
+    aid = _run_analysis_cli(cfg, store, rows)
     hyp = load_analysis_table(store, aid, "hypotheses")
     print(hyp[["family", "hypothesis", "status", "n_families_defined", "mean", "p_raw",
                "p_placeholder_used"]].to_string(index=False))
@@ -476,19 +487,12 @@ def _cmd_analysis_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_analysis_report(args: argparse.Namespace) -> int:
-    from farel.analysis.stage import (
-        ANALYSIS_STAGE,
-        analysis_id_for,
-        dataset_units,
-        load_analysis_table,
-        run_analysis,
-    )
+    from farel.analysis.stage import ANALYSIS_STAGE, load_analysis_table
 
     cfg, store, rows = _analysis_rows(args)
-    existed = store.is_complete(ANALYSIS_STAGE, analysis_id_for(
-        rows.sort_values(["target", "run_id"]), cfg.analysis))
-    aid = run_analysis(store, rows, cfg.analysis, dataset_units(cfg.analysis.units_manifest))
-    if not existed:
+    before = set(store.list_ids(ANALYSIS_STAGE))
+    aid = _run_analysis_cli(cfg, store, rows)
+    if aid not in before:
         print("warning: the analysis was computed now (it was missing)")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -496,6 +500,71 @@ def _cmd_analysis_report(args: argparse.Namespace) -> int:
         load_analysis_table(store, aid, f.stem).to_csv(out / f"{f.stem}.csv", index=False)
     print(f"Analysis {aid} exported to {out}")
     return 0
+
+
+def _pipeline_inputs(args: argparse.Namespace):
+    from farel.pipeline.plan import Context, Selection
+
+    ctx = Context(args.config, args.store, args.cache, args.overrides, args.rules)
+    sel = Selection(datasets=tuple(args.datasets or ()), models=tuple(args.models or ()),
+                    seeds=tuple(args.seeds or ()), targets=tuple(args.targets or ()),
+                    methods=tuple(args.methods or ()), stages=tuple(args.stages or ()))
+    return ctx, sel
+
+
+def _cmd_pipeline_plan(args: argparse.Namespace) -> int:
+    import pandas as pd
+
+    from farel.pipeline.cost import estimate
+    from farel.pipeline.plan import build_plan, classify, plan_table
+    from farel.pipeline.summary import missing_dependencies, stage_summary, stale_temporaries
+
+    ctx, sel = _pipeline_inputs(args)
+    cfg, store, _cache, overrides, rules = ctx.load()
+    tasks = classify(build_plan(cfg, store, overrides, rules, args.allow_partial), store, sel)
+    with pd.option_context("display.width", 200, "display.max_columns", 30):
+        print(f"Plan for {cfg.name} (targets: {', '.join(cfg.pipeline.targets)}); "
+              f"dry run, nothing executed")
+        print(stage_summary(tasks).to_string(index=False))
+        miss = missing_dependencies(tasks)
+        if len(miss):
+            print("\nBlocked or unresolved:")
+            print(miss.to_string(index=False))
+        tmp = stale_temporaries(args.store)
+        print(f"\nStale temporary build directories (interrupted writers; not artifacts): "
+              f"{len(tmp)}")
+    if args.out:
+        table = plan_table(tasks)
+        est = pd.DataFrame([estimate(t) for t in tasks])
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        pd.concat([table, est], axis=1).to_csv(out, index=False)
+        print(f"Task list written to {out}")
+    return 0
+
+
+def _cmd_pipeline_run(args: argparse.Namespace) -> int:
+    from farel.pipeline.execute import run
+
+    ctx, sel = _pipeline_inputs(args)
+    shard = None
+    if args.shard:
+        i, n = (int(x) for x in args.shard.split("/"))
+        if not 0 <= i < n:
+            raise SystemExit("--shard must be i/n with 0 <= i < n")
+        shard = (i, n)
+    rep = run(ctx, sel, workers=args.workers, keep_going=args.keep_going, shard=shard,
+              order=args.order, order_seed=args.order_seed, threads=args.threads,
+              allow_partial=args.allow_partial, progress=print)
+    counts = rep.final.groupby(["stage", "status"], sort=False).size()
+    print(counts.to_string())
+    print(f"journal: {rep.journal}")
+    print(f"executed {len(rep.results)} tasks, {len(rep.failed)} failed; selection complete: "
+          f"{rep.selection_complete}; experiment analysis complete: {rep.experiment_complete}"
+          + (f" ({rep.analysis_id})" if rep.analysis_id else ""))
+    if rep.interrupted:
+        return 130
+    return 0 if rep.selection_complete and not rep.failed else 1
 
 
 def _cmd_store_verify(args: argparse.Namespace) -> int:
@@ -670,6 +739,39 @@ def main(argv: list[str] | None = None) -> int:
     an_rep.add_argument("--with-probability", action="store_true")
     an_rep.add_argument("--out", required=True)
     an_rep.set_defaults(func=_cmd_analysis_report)
+
+    pipeline = sub.add_parser("pipeline").add_subparsers(dest="command", required=True)
+
+    def _pipe_args(p: argparse.ArgumentParser) -> None:
+        _exp_args(p)
+        p.add_argument("--datasets", nargs="*", help="restrict execution to these datasets")
+        p.add_argument("--models", nargs="*", help="model kinds (logistic, mlp)")
+        p.add_argument("--seeds", nargs="*", type=int)
+        p.add_argument("--targets", nargs="*", choices=["logit", "probability"])
+        p.add_argument("--methods", nargs="*")
+        p.add_argument("--stages", nargs="*", help="stages to execute (default: all)")
+        p.add_argument("--allow-partial", action="store_true",
+                       help="allow the combined analysis of an incomplete experiment "
+                            "(recorded and identified as partial)")
+
+    pl_plan = pipeline.add_parser("plan", help="dry run: planned, cached and blocked work with "
+                                               "estimated resources (executes nothing)")
+    _pipe_args(pl_plan)
+    pl_plan.add_argument("--out", help="write the task list (CSV)")
+    pl_plan.set_defaults(func=_cmd_pipeline_plan)
+    pl_run = pipeline.add_parser("run", help="execute the plan end to end (resumable)")
+    _pipe_args(pl_run)
+    pl_run.add_argument("--workers", type=int, default=1,
+                        help="worker processes (0: in-process)")
+    pl_run.add_argument("--threads", type=int, default=None,
+                        help="intra-op threads per task (default: library defaults)")
+    pl_run.add_argument("--keep-going", action="store_true",
+                        help="continue independent tasks after a failure")
+    pl_run.add_argument("--shard", help="i/n: execute only shard i of n (e.g. Slurm arrays)")
+    pl_run.add_argument("--order", choices=["canonical", "reverse", "random"],
+                        default="canonical")
+    pl_run.add_argument("--order-seed", type=int, default=0)
+    pl_run.set_defaults(func=_cmd_pipeline_run)
 
     store = sub.add_parser("store").add_subparsers(dest="command", required=True)
     verify = store.add_parser("verify", help="recompute SHA-256 of every artifact file")

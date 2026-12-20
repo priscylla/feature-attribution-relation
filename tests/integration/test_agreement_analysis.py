@@ -110,7 +110,8 @@ def build(root: Path) -> dict:
     rows = pd.DataFrame(rows)
     units = pd.DataFrame({"dataset_key": [d.dataset_key], "family": ["synthetic-family"],
                           "origin": ["simulated"]})
-    aid = run_analysis(store, rows, ANALYSIS, units)
+    aid = run_analysis(store, rows, ANALYSIS, units,
+                       planned=rows[["dataset_key", "model", "seed", "target"]])
     return {"store": store, "rows": rows, "analysis_id": aid, "units": units}
 
 
@@ -220,7 +221,8 @@ def test_caching_and_integrity(built):
     before = {s: set(store.list_ids(s)) for s in (VD_STAGE, AGR_STAGE, ANALYSIS_STAGE)}
     for r in rows.itertuples():
         assert materialize_agreements(store, r.attribution_ids, AGREE) == r.agreement_id
-    assert run_analysis(store, rows, ANALYSIS, built["units"]) == built["analysis_id"]
+    assert run_analysis(store, rows, ANALYSIS, built["units"], planned=rows[
+        ["dataset_key", "model", "seed", "target"]]) == built["analysis_id"]
     assert {s: set(store.list_ids(s)) for s in before} == before
     for stage, ids in before.items():
         for i in ids:

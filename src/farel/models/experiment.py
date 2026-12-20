@@ -27,6 +27,7 @@ from farel.models.specs import (
     TrainingConfig,
 )
 from farel.models.training import RUN_STAGE, run_id_for, train_run
+from farel.pipeline.specs import PipelineSettings
 from farel.storage import ArtifactStore
 
 
@@ -50,6 +51,7 @@ class ExperimentConfig(FrozenConfig):
     attribution_checkpoints: AttributionCheckpointSchedule = AttributionCheckpointSchedule()
     agreement: AgreementConfig = AgreementConfig()
     analysis: AnalysisConfig = AnalysisConfig()
+    pipeline: PipelineSettings = PipelineSettings()  # runner only; never in an ID
 
     @model_validator(mode="after")
     def _check(self) -> ExperimentConfig:

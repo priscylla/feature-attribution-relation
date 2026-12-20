@@ -1,7 +1,15 @@
-"""Stage ``analyses`` (M6, ADR-014): the frozen SAP v2.0 applied to an experiment.
+"""Stages ``analysis_runs`` and ``analyses`` (M6, ADR-014; streaming since M7, ADR-015):
+the frozen SAP v2.0 applied to an experiment.
 
-One artifact per (experiment runs, agreement artifacts, evaluations, analysis config,
-protocol version). Files::
+``analysis_runs/<id>``: one per (run, target), parents the agreement, the evaluation and the
+ten vector-diagnostics artifacts; the per-run tables below (instance, state, pair means,
+heterogeneity, local, correctness, bands, coverage, exclusions, run estimates) and
+``analysis_run.json`` (labelled checkpoints, internal input check).
+
+``analyses/<id>``: one per (per-run artifacts, analysis config, protocol version, dataset-
+family mapping, completeness record). The large tables are streamed from the per-run
+artifacts in canonical (target, run) order, so memory does not grow with the number of
+runs; only run-level estimates and family summaries are held in memory. Files::
 
     instance_agreement.parquet   per (target, run, step, instance): complete-case and
                                  available-pair means and valid-pair counts, flags
@@ -41,6 +49,7 @@ import pandas as pd
 from farel.agreement.pairs import METHODS, N_PAIRS, PAIRS, pair_table
 from farel.agreement.stage import (
     AGR_STAGE,
+    VD_STAGE,
     load_agreement_meta,
     load_agreements,
     load_vector_diagnostics,
@@ -68,7 +77,7 @@ from farel.analysis.inference import adjust, family_inference, hierarchy
 from farel.analysis.protocol import protocol_file_sha256, protocol_record
 from farel.analysis.specs import AnalysisConfig
 from farel.data.manifest import BenchmarkManifest
-from farel.evaluation.stage import load_evaluation_table
+from farel.evaluation.stage import EVAL_STAGE, load_evaluation_table
 from farel.ids import make_id
 from farel.seeding import derive_seed
 from farel.storage import ArtifactStore, read_json, read_parquet, write_json, write_parquet
@@ -77,7 +86,10 @@ ANALYSIS_STAGE = "analyses"
 # 2: numerical-flag exclusion applied at the state level (fix)
 # 3: SAP §9.4 analysis classes; >= 30 matched instances in the target comparison; exclusion
 #    reasons; partial-correlation collinearity detail (M6 corrections)
-ANALYSIS_STAGE_VERSION = 3
+# 4: streaming combine of per-run ``analysis_runs`` artifacts (M7); the identity includes the
+#    vector-diagnostics dependencies, the dataset-family mapping and the completeness record
+ANALYSIS_STAGE_VERSION = 4
+ANALYSIS_RUN_STAGE, ANALYSIS_RUN_STAGE_VERSION = "analysis_runs", 1
 LABELS = ("primary", "min_val_loss", "max_val_roc_auc", "final")
 PREDICTORS = {"abs_logit": "confidence (H3a)", "true_class_logit": "true-class logit (H3b)",
               "logit": "positive-class logit (secondary)"}
@@ -87,16 +99,22 @@ SPEC_KEYS = ["model", "target", "analysis", "checkpoint", "metric", "policy", "v
 
 
 def dataset_units(manifest_path: str | Path) -> pd.DataFrame:
-    """Dataset family (independent unit) and origin of every benchmark dataset."""
+    """Dataset family (independent unit) and origin of every benchmark dataset.
+
+    ``manifest_path`` is a benchmark manifest, or a units file with a top-level ``units``
+    list of {dataset_key, family, origin} (synthetic and test experiments).
+    """
+    import yaml
+
+    raw = yaml.safe_load(Path(manifest_path).read_text(encoding="utf-8"))
+    if isinstance(raw, dict) and "units" in raw and "entries" not in raw:
+        df = pd.DataFrame(raw["units"], columns=["dataset_key", "family", "origin"])
+        if df["dataset_key"].duplicated().any() or df["family"].isna().any():
+            raise ValueError("units file: duplicate datasets or missing families")
+        return df
     m = BenchmarkManifest.from_yaml(manifest_path)
     return pd.DataFrame([{"dataset_key": e.dataset_key, "family": e.family_id or e.dataset_key,
                           "origin": e.data_origin} for e in m.entries])
-
-
-def analysis_id_for(rows: pd.DataFrame, config: AnalysisConfig) -> str:
-    parents = sorted(set(rows["agreement_id"]) | set(rows["evaluation_id"]))
-    return make_id("analysis", {"stage_version": ANALYSIS_STAGE_VERSION, "config": config,
-                                "protocol": protocol_record()}, parents)
 
 
 # --------------------------------------------------------------------------- per run
@@ -450,38 +468,215 @@ def hypotheses_table(inference: pd.DataFrame, cfg: AnalysisConfig) -> pd.DataFra
 
 # --------------------------------------------------------------------------- stage
 
+# Per-run tables (name in the per-run artifact -> file name in the combined artifact).
+STREAMED = {"instance": "instance_agreement", "state": "state_agreement",
+            "pairs": "state_pair_means", "het": "state_heterogeneity", "local": "state_local",
+            "correctness": "correctness", "bands": "confidence_bands", "coverage": "coverage",
+            "exclusions": "exclusions"}
+RUN_TABLES = (*STREAMED, "runs")
+ROW_GROUP_ROWS = 65_536
+
+
+def units_record(units: pd.DataFrame, manifest: str | None = None) -> dict[str, Any]:
+    """Provenance of the dataset -> family (and origin) mapping; part of the analysis ID."""
+    recs = (units[["dataset_key", "family", "origin"]].sort_values("dataset_key")
+            .astype(object).where(units.notna(), None).to_dict(orient="records"))
+    return {"manifest": manifest, "mapping": recs}
+
+
+def analysis_run_id_for(r: Any, config: AnalysisConfig) -> str:
+    """Per (run, target) analysis artifact; depends on the agreement, the evaluation and the
+    ten vector-diagnostics artifacts (numerical flags and vector statuses)."""
+    return make_id("anrun", {"stage_version": ANALYSIS_RUN_STAGE_VERSION, "config": config,
+                             "protocol": protocol_record(), "target": r.target,
+                             "run_id": r.run_id},
+                   [r.agreement_id, r.evaluation_id, *r.vector_diagnostics_ids])
+
+
+def _check_protocol() -> str | None:
+    sha = protocol_file_sha256()
+    if sha is not None and sha != protocol_record()["sap_sha256"]:
+        raise RuntimeError("docs/analysis-protocol.md differs from the frozen SAP v2.0")
+    return sha
+
+
+def _run_inputs_check(store: ArtifactStore, r: Any) -> dict[str, Any]:
+    """Internal completeness of one run's agreement input (methods, steps, instances, pairs)."""
+    meta = load_agreement_meta(store, r.agreement_id)
+    pairs = load_agreements(store, r.agreement_id, columns=["step", "_instance_id", "pair"])
+    steps = sorted(int(x) for x in pairs["step"].unique())
+    per_step = pairs.groupby("step")["_instance_id"].nunique()
+    problems = []
+    if list(meta["methods"]) != list(METHODS):
+        problems.append("methods differ from the ten approved methods")
+    if steps != sorted(int(x) for x in meta["steps"]):
+        problems.append("agreement steps differ from the attribution steps")
+    if (per_step != int(meta["n_instances"])).any():
+        problems.append("some steps lack instances")
+    if len(pairs) != len(steps) * int(meta["n_instances"]) * N_PAIRS:
+        problems.append("pair rows != steps x instances x 45")
+    if len(r.vector_diagnostics_ids) != len(METHODS):
+        problems.append("vector diagnostics missing for some methods")
+    return {"steps": steps, "n_instances": int(meta["n_instances"]), "n_pair_rows": len(pairs),
+            "methods": list(meta["methods"]), "complete": not problems, "problems": problems}
+
+
+def materialize_analysis_run(store: ArtifactStore, r: Any, config: AnalysisConfig) -> str:
+    """Per-run analysis tables of one (run, target); see ``_run_analysis``."""
+    for stage_ids, stage in (([r.agreement_id], AGR_STAGE), ([r.evaluation_id], EVAL_STAGE),
+                             (list(r.vector_diagnostics_ids), VD_STAGE)):
+        missing = [i for i in stage_ids if not store.is_complete(stage, i)]
+        if missing:
+            raise ValueError(f"{stage} artifact missing for {r.run_id}: {missing[:2]}")
+    rid = analysis_run_id_for(r, config)
+
+    def writer(out: Path) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        _check_protocol()
+        check = _run_inputs_check(store, r)
+        res = _run_analysis(store, r, config, r.target)
+        for name in RUN_TABLES:
+            write_parquet(res[name].reset_index(drop=True), out / f"{name}.parquet")
+        write_json({"run_id": r.run_id, "target": r.target, "dataset_key": r.dataset_key,
+                    "model": r.model, "seed": int(r.seed), "agreement_id": r.agreement_id,
+                    "evaluation_id": r.evaluation_id,
+                    "vector_diagnostics_ids": list(r.vector_diagnostics_ids),
+                    "labelled": res["labelled"], "inputs_check": check,
+                    "protocol": protocol_record()}, out / "analysis_run.json")
+        return {"runtime_s": round(time.perf_counter() - t0, 3),
+                "complete": check["complete"]}
+
+    store.get_or_create(ANALYSIS_RUN_STAGE, rid, writer,
+                        config={"stage_version": ANALYSIS_RUN_STAGE_VERSION, "config": config,
+                                "protocol": protocol_record(), "target": r.target,
+                                "run_id": r.run_id},
+                        parents=[r.agreement_id, r.evaluation_id, *r.vector_diagnostics_ids])
+    return rid
+
+
+def _empty_frame(schema: Any) -> pd.DataFrame:
+    return schema.empty_table().to_pandas()
+
+
+def stream_concat(paths: list[Path], out: Path, chunk: int = 8) -> int:
+    """Concatenate parquet tables into ``out`` without holding them all in memory.
+
+    Equivalent to writing ``pd.concat`` of all tables (as the monolithic analysis did):
+    column order and pandas dtypes come from the concatenation of the per-part (empty)
+    schemas; the parquet types are the unification of the types inferred for each aligned
+    part (first pass), matching inference over the whole column. The second pass appends
+    chunks of ``chunk`` parts as row groups. Reads one part (or chunk) at a time.
+    Returns the number of rows written.
+    """
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from farel.storage.io import PARQUET_COMPRESSION
+
+    schemas = [pq.read_schema(str(p)) for p in paths]
+    nonempty = [i for i, sc in enumerate(schemas) if len(sc.names)]
+    if not nonempty:
+        write_parquet(pd.DataFrame(), out)
+        return 0
+    template = pd.concat([_empty_frame(schemas[i]) for i in nonempty], ignore_index=True)
+    cols, dtypes = list(template.columns), template.dtypes.to_dict()
+
+    def aligned(frames: list[pd.DataFrame]) -> pd.DataFrame:
+        return pd.concat([template, *frames], ignore_index=True)[cols].astype(dtypes)
+
+    inferred = [pa.Schema.from_pandas(aligned([read_parquet(paths[i])]),
+                                      preserve_index=False).remove_metadata()
+                for i in nonempty]
+    schema = pa.unify_schemas(inferred, promote_options="permissive")
+    n = 0
+    buffer: list[Any] = []
+    buffered = 0
+    with pq.ParquetWriter(str(out), schema, compression=PARQUET_COMPRESSION,
+                          write_statistics=True) as w:
+        for s in range(0, len(nonempty), max(1, chunk)):
+            df = aligned([read_parquet(paths[i]) for i in nonempty[s:s + chunk]])
+            n += len(df)
+            buffer.append(pa.Table.from_pandas(df, preserve_index=False)
+                          .replace_schema_metadata(None).cast(schema))
+            buffered += len(df)
+            # Fixed-size row groups: the file layout depends only on the rows, never on
+            # ``chunk``, so the bytes (and SHA-256) are independent of the chunk size.
+            while buffered >= ROW_GROUP_ROWS:
+                t = pa.concat_tables(buffer)
+                w.write_table(t.slice(0, ROW_GROUP_ROWS))
+                buffer, buffered = [t.slice(ROW_GROUP_ROWS)], len(t) - ROW_GROUP_ROWS
+        if buffered or n == 0:
+            w.write_table(pa.concat_tables(buffer) if buffer else schema.empty_table())
+    return n
+
+
+def analysis_id_for(run_ids: list[str], config: AnalysisConfig, units: dict[str, Any],
+                    completeness: dict[str, Any]) -> str:
+    return make_id("analysis", {"stage_version": ANALYSIS_STAGE_VERSION, "config": config,
+                                "protocol": protocol_record(), "units": units,
+                                "completeness": completeness}, sorted(run_ids))
+
+
+def completeness_record(planned: pd.DataFrame, rows: pd.DataFrame,
+                        checks: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Planned versus available (dataset, model, seed, target) and per-run input checks."""
+    key = ["dataset_key", "model", "seed", "target"]
+    want = {tuple(x) for x in planned[key].astype(str).itertuples(index=False, name=None)}
+    have = {tuple(x) for x in rows[key].astype(str).itertuples(index=False, name=None)}
+    incomplete = sorted(r for r, c in checks.items() if not c["complete"])
+    return {"planned": sorted(want), "n_planned": len(want), "n_available": len(want & have),
+            "missing": sorted(want - have), "unplanned": sorted(have - want),
+            "incomplete_runs": incomplete,
+            "complete": want == have and not incomplete}
+
 
 def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfig,
-                 units: pd.DataFrame) -> str:
-    """Apply SAP v2.0 to the runs in ``rows`` (one row per run and target)."""
+                 units: pd.DataFrame, planned: pd.DataFrame, allow_partial: bool = False,
+                 chunk: int = 8, units_manifest: str | None = None) -> str:
+    """Apply SAP v2.0 to the runs in ``rows`` (one row per run and target).
+
+    Per-run tables are computed (or reused) as ``analysis_runs`` artifacts and streamed into
+    the combined artifact; only run-level estimates and family summaries are held in memory.
+    ``planned`` lists every (dataset_key, model, seed, target) the experiment requires: if any
+    is missing, or a run's inputs are internally incomplete, the analysis refuses to run unless
+    ``allow_partial``, in which case it is recorded (and identified) as partial.
+    """
     rows = rows.sort_values(["target", "run_id"]).reset_index(drop=True)
     for a in rows.agreement_id:
         if not store.is_complete(AGR_STAGE, a):
             raise ValueError(f"agreement artifact missing: {a}")
-    aid = analysis_id_for(rows, config)
-    sha = protocol_file_sha256()
-    if sha is not None and sha != protocol_record()["sap_sha256"]:
-        raise RuntimeError("docs/analysis-protocol.md differs from the frozen SAP v2.0")
+    sha = _check_protocol()
+    run_ids = [materialize_analysis_run(store, r, config) for r in rows.itertuples()]
+    run_meta = [read_json(store.path(ANALYSIS_RUN_STAGE, i) / "analysis_run.json")
+                for i in run_ids]
+    checks = {f"{m['run_id']}|{m['target']}": m["inputs_check"] for m in run_meta}
+    completeness = completeness_record(planned, rows, checks)
+    if not completeness["complete"] and not allow_partial:
+        raise ValueError(f"incomplete experiment: {len(completeness['missing'])} planned "
+                         f"(dataset, model, seed, target) missing, "
+                         f"{len(completeness['incomplete_runs'])} runs with incomplete inputs; "
+                         f"pass allow_partial to analyse it as a partial experiment")
+    urec = units_record(units, units_manifest)
+    aid = analysis_id_for(run_ids, config, urec, completeness)
 
     def writer(out: Path) -> dict[str, Any]:
         t0 = time.perf_counter()
-        parts: dict[str, list[pd.DataFrame]] = {k: [] for k in (
-            "instance", "state", "pairs", "het", "local", "correctness", "bands", "runs",
-            "coverage", "exclusions")}
+        dirs = [store.path(ANALYSIS_RUN_STAGE, i) for i in run_ids]
+        for name, fname in STREAMED.items():
+            stream_concat([d / f"{name}.parquet" for d in dirs], out / f"{fname}.parquet",
+                          chunk)
         comparisons = []
-        by_run: dict[tuple[str, str], dict] = {}
-        for r in rows.itertuples():
-            res = _run_analysis(store, r, config, r.target)
-            by_run[(r.run_id, r.target)] = res
-            for k in parts:
-                parts[k].append(res[k])
-        for (run_id, target), res in by_run.items():
-            if target == "probability" and (run_id, "logit") in by_run:
-                comparisons.append(_target_comparison(by_run[(run_id, "logit")], res, run_id,
+        index_of = {(m["run_id"], m["target"]): k for k, m in enumerate(run_meta)}
+        for (run_id, target), k in index_of.items():
+            if target == "probability" and (run_id, "logit") in index_of:
+                lg = {"instance": read_parquet(dirs[index_of[(run_id, "logit")]]
+                                               / "instance.parquet")}
+                pr = {"instance": read_parquet(dirs[k] / "instance.parquet"),
+                      "labelled": {lab: run_meta[k]["labelled"][lab] for lab in LABELS}}
+                comparisons.append(_target_comparison(lg, pr, run_id,
                                                       config.min_instances_state))
-        tables = {k: pd.concat(v, ignore_index=True) if v else pd.DataFrame()
-                  for k, v in parts.items()}
-        run_est = tables.pop("runs").merge(units, on="dataset_key", how="left")
+        run_est = pd.concat([read_parquet(d / "runs.parquet") for d in dirs],
+                            ignore_index=True).merge(units, on="dataset_key", how="left")
         if run_est["family"].isna().any():
             raise ValueError("datasets missing from the units manifest")
         run_est["perfect"] = run_est["perfect"].astype(bool)
@@ -515,18 +710,14 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
         inference = pd.DataFrame(inf_rows)
         hyp = hypotheses_table(inference, config)
         comparison = pd.concat(comparisons, ignore_index=True) if comparisons else pd.DataFrame()
-        files = {"instance_agreement": tables["instance"], "state_agreement": tables["state"],
-                 "state_pair_means": tables["pairs"], "state_heterogeneity": tables["het"],
-                 "run_estimates": run_est, "state_local": tables["local"],
-                 "correctness": tables["correctness"], "confidence_bands": tables["bands"],
-                 "target_comparison": comparison, "coverage": tables["coverage"],
-                 "exclusions": tables["exclusions"],
+        files = {"run_estimates": run_est, "target_comparison": comparison,
                  "dataset_estimates": h["datasets"], "family_estimates": h["families"],
                  "family_inference": inference, "hypotheses": hyp}
         for name, df in files.items():
             write_parquet(df.reset_index(drop=True), out / f"{name}.parquet")
         write_json({"config": config, "protocol": protocol_record(),
-                    "protocol_file_sha256_at_run": sha,
+                    "protocol_file_sha256_at_run": sha, "units": urec,
+                    "completeness": completeness, "analysis_run_ids": run_ids,
                     "runs": rows[["dataset_key", "model", "seed", "run_id", "target",
                                   "agreement_id", "evaluation_id"]].to_dict(orient="records"),
                     "notes": [
@@ -540,15 +731,20 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                         "inference; other family-level p-values are descriptive.",
                         "Probability-target results: matched labelled checkpoints only; not "
                         "extrapolated to the trajectory.",
+                        "PARTIAL EXPERIMENT: planned runs or inputs are missing (see "
+                        "completeness); not a complete analysis." if not completeness["complete"]
+                        else "Complete: every planned (dataset, model, seed, target) present.",
                         "Pilot analyses are implementation validation, not confirmatory."]},
                    out / "analysis.json")
         return {"n_runs": len(rows), "n_estimands": len(inference),
+                "complete": completeness["complete"],
                 "runtime_s": round(time.perf_counter() - t0, 3)}
 
     store.get_or_create(ANALYSIS_STAGE, aid, writer,
                         config={"stage_version": ANALYSIS_STAGE_VERSION, "config": config,
-                                "protocol": protocol_record()},
-                        parents=sorted(set(rows["agreement_id"]) | set(rows["evaluation_id"])))
+                                "protocol": protocol_record(), "units": urec,
+                                "completeness": completeness},
+                        parents=sorted(run_ids))
     return aid
 
 
