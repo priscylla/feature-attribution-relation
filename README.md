@@ -53,6 +53,14 @@ uv run farel attribute report --config configs/pilot/m3.yaml --out reports/gener
 uv run farel attribute run --config configs/pilot/m3.yaml --target probability --labelled-only
 uv run farel attribute run --config configs/pilot/m3.yaml --datasets openml-44 --methods kernel_shap
 
+# M6: vector diagnostics and pairwise agreement (never computes attributions), then the frozen
+# statistical analysis plan (docs/analysis-protocol.md, SAP v2.0)
+uv run farel agreement run --config configs/pilot/m3.yaml                      # logit, all checkpoints
+uv run farel agreement run --config configs/pilot/m3.yaml --target probability # labelled checkpoints
+uv run farel agreement report --config configs/pilot/m3.yaml --out reports/generated/m6-pilot/agreement
+uv run farel analysis run --config configs/pilot/m3.yaml --with-probability
+uv run farel analysis report --config configs/pilot/m3.yaml --with-probability --out reports/generated/m6-pilot/analysis
+
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
 
@@ -71,7 +79,10 @@ src/farel/
                  metrics and selection, experiment driver, run reports (M3)
   evaluation/    evaluation stage: metrics, calibration, bootstrap, instance quantities,
                  subgroups, regimes (M4)
-  analysis/      rank associations, hierarchical aggregation, family-level inference
+  agreement/     pairwise agreement metrics (FA/SA/RA/SRA, rank correlations, cosine), tie
+                 expectations, vector diagnostics, stages vector_diagnostics and agreements (M6)
+  analysis/      SAP v2.0: aggregation, estimands, hierarchical inference, multiplicity,
+                 stage analyses, frozen-protocol record (M6)
   attribution/   ten attribution methods, shared backgrounds, stability calibration (M5)
 configs/         benchmark/ (benchmark manifest), datasets/ (discovery pool, TabZilla list, feature
                  overrides, dataset rules, reviewed decisions), pilot/ (data, M3 pilot), probe/, smoke/

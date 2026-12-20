@@ -104,3 +104,44 @@ The alternatives considered and rejected are recorded in the M6 proposal:
 | Code record | `farel.analysis.protocol` (`SAP_VERSION`, `SAP_FREEZE_COMMIT`, `SAP_SHA256`); guarded by `tests/unit/test_protocol.py` |
 
 No between-method agreement had been computed when this commit was made.
+
+## Implementation (2026-12-20; routine engineering choices)
+
+Commits: `d10bc8d` (step 1: metric library), `a1de125` (steps 2–4: stages, analysis, CLI), `d4bdf03` (fix found in the pilot, below).
+
+- **`farel.agreement`:**
+  - `pairs`: the ten methods in a fixed order, 45 pairs, family cells, family-balanced weights.
+  - `vectors`: statuses and diagnostics.
+  - `topk`: analytic expected FA, SA, RA, SRA, SA⁰ and SRA⁰, computed from inclusion and rank probabilities by matrix products.
+  - `metrics`: vectorised pairwise metrics. Kendall τ-b is computed exactly as the cosine of pairwise-sign vectors, in chunks for large d.
+  - `stage`: `vector_diagnostics` (version 1) and `agreements` (version 1; float32 storage, verified ≤ 1e-6 against float64).
+  - `experiment`: the driver, which never computes attributions, plus the degenerate, tie and distribution reports.
+- **`farel.analysis`:**
+  - `aggregation`: the instance and state policies, matched instances and heterogeneity.
+  - `estimands`: H1 variants, class-adjusted H3, correctness by class with coverage labels, confidence bands, E2–E5 interfaces.
+  - `inference`: the three-chain hierarchy, sign test, sign-flip test, family bootstrap, and Holm/BY/BH with placeholders.
+  - `stage`: `analyses`, version 2. It records the protocol version and hash, and refuses to run if the protocol file differs from the frozen one.
+  - `protocol`: the freeze record.
+- **Thresholds:** the SAP thresholds are the defaults of `AnalysisConfig`. Changing one is a protocol amendment.
+- **Commands:** `farel agreement run|report` and `farel analysis run|report`.
+- **Tests:**
+  - Krishna et al. definitions, and exhaustive enumeration of tie orderings;
+  - `scipy` references; ranges, orderings and invariances; degenerate vectors;
+  - aggregation policies and estimands;
+  - synthetic hierarchies with known positive, negative and null relationships;
+  - Holm, BY and BH reference values, and the interim upper-bound property;
+  - an end-to-end synthetic pipeline with caching, integrity, bitwise reproducibility and stage-version digests;
+  - a frozen-protocol hash guard.
+
+## Pilot outcomes (addendum, 2026-12-20)
+
+Evidence is in [docs/pilot/m6-pilot.md](../pilot/m6-pilot.md). These are implementation validation and preliminary descriptions, not confirmatory results. No methodological decision was changed.
+
+- **Closed forms on logistic regression hold:** FA@3 = 1 at every state for the pairs equal by construction.
+- **Independent recomputation:** H1 and H3a are recomputed exactly.
+- **Logit vectors:** 2,179,800, all valid; no exact tie at the top-k boundary.
+- **Probability vectors:** 5 `all_zero` vectors (float64 underflow at |z| > 745), as in M5.
+- **Defect found and fixed:** the numerical-flag exclusion was inactive at the state level, because the flags were merged twice. It was fixed in `d4bdf03`, the analyses stage was bumped to version 2, and the superseded artifact is retained.
+- **Caching and reproducibility:** reruns reuse every artifact; all 398 M6 artifacts verify; every M6 artifact reproduces bitwise in a fresh store.
+- **Benchmark estimates:** agreements ≈ 1.5–2 CPU-hours, ≈ 2.7 GB in total for the M6 stages, ≈ 2 GB peak per agreement process at d = 500.
+- **Open for M7:** streaming the analysis tables for benchmark scale.
