@@ -250,6 +250,13 @@ The project lead asked that the statement in A1.1 ("attributions of confidently 
 
 No decision changes: the translated representation, the diagnostics and the flags are as in A1.1. The pilot report (m5-pilot §3.2 and §9.1) carries the same scoped wording.
 
+**Refinement (2026-12-20), at the project lead's request.** The row above for the reference-, path- and background-based methods ("does not apply") is too strong and is refined as follows; it should not be read as "saturation has no effect on these methods".
+- Saturation at the explained instance does **not** make their attributions uniformly small: their totals are p(x) − p(reference) or p(x) − mean p(background), and these remain of order 1 whenever the reference or background is not saturated on the same side. Their contributions can therefore remain substantial despite endpoint saturation.
+- Saturation still **shapes** these attributions: along an integration path, or between an instance and a background point, the probability changes mainly where the logit crosses the non-saturated region, so contributions are determined by that region, and segments inside the saturated region contribute little.
+- When the reference or background points are themselves saturated on the same side as the instance, the totals are small as well.
+
+The probability target is a sensitivity analysis; none of this changes a decision.
+
 ## Amendment 2 (2026-12-19): probability-target sensitivity design for the benchmark (approved by the project lead)
 
 **Decision.** The design is now:
