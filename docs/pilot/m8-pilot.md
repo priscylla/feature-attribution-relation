@@ -153,3 +153,32 @@ Previews are in `reports/generated/m8-pilot/figures/`, as PDF, PNG and source-da
 - **S1:** the footnote spacing is fixed, and the "mean over families" panel now covers every family.
 - **S4:** three panels using the matched estimates.
 - **M4:** class labels are now integers.
+
+## 9. Visualisation and reporting revision after the visual review (2026-12-20)
+
+**Provenance:**
+- code `304b5c4`;
+- `figures-52b6a426b80c` (figures stage 5, spec 5, style 4);
+- analysis `analysis-d18497a6e25c` (unchanged; every other stage cached);
+- review package: `reports/generated/m8-review/` plus `m8-review.zip` (not versioned).
+
+The v3 package is kept as `m8-review-v3`.
+
+| Check | Result |
+|---|---|
+| Scientific estimates | Analysis artifact unchanged. Every figure source CSV is identical to v3 on all shared columns, apart from renamed display labels. New columns are counts only: M1 `n_checkpoints`; S3 defined/eligible/planned families; S4 `step`, `coincides`. |
+| Source verification | 7,875 pilot values verified (M1 43, M2 1,359, M3 174, M4 1,520 per layout, S1 859, S2 1,353, S3 180, S4 867); 32,623 on the synthetic benchmark-scale tables |
+| Dimensions | Pilot publication sizes, in inches: M1 3.25 × 2.31; M2 6.75 × 3.90; M3 3.25 × 3.77; M4 A 6.75 × 4.85; M4 B 6.75 × 4.00; S1 6.75 × 6.05; S2 6.75 × 4.80; S3 6.75 × 4.25; S4 6.75 × 3.10. Benchmark-scale maximum is 6.75 × 7.45 (M4 A; S2 7.30; S1 split into 6.05 + 3.30). All are within 6.75 × 8. |
+| Layout audit (every publication page, pilot and synthetic) | Minimum type 7.0 pt. No text outside the figure, no overlapping text, no text below a 4.5:1 contrast ratio. |
+| S3 family coverage (pilot) | FA@3 and FA@5: 3 defined / 3 eligible / 3 planned. FA@10: 2 / 2 / 3 (MagicTelescope, d = 10, is k-ineligible). |
+| Coinciding checkpoints (pilot) | M2: qsar-biodeg's primary, minimum-loss and maximum-ROC-AUC checkpoints coincide; MagicTelescope's minimum-loss and maximum-ROC-AUC coincide; spambase's primary and minimum-loss coincide. S4: 39 of 72 global comparisons are at coinciding checkpoints. |
+| M4 x axis | Median share of the axis width spanned by the central 80% of bin medians. Pilot: 0.46 / 0.47 (linear) against 0.64 / 0.61 (symlog), for \|z\| / (2y−1)z. Synthetic: 0.52 / 0.45 against 0.73 / 0.73. |
+| Fonts | 52 PDFs, TrueType subsets only, no Type 3. Publication: STIXGeneral only. Development: DejaVu Sans only. |
+| Reproducibility | The figures artifact was rebuilt in two scratch stores in separate processes (one with a different hash seed): all 46 files are byte-identical to the main store. A rerun executes 0 tasks; `store verify` passes all 1,672 artifacts. |
+| Tests | 494 offline and 2 network tests pass; ruff clean. New tests cover: dimensions at 1, 3 and 6 panels and at benchmark scale; an audit that detects each fault; dynamic S3 coverage (including planned families from the completeness record); benchmark-v6 top-k eligibility against SAP §3.1; one verified source shared by both M4 layouts and both scales; representation of coinciding checkpoints. |
+| Cost | Figures stage: 13 s, 1.5 GB peak |
+
+**Remaining limitations:**
+1. The audit covers text only. Overlap between annotations and data markers, such as the S4 count text, was checked visually.
+2. The captions in the manifest are drafts. The 1-inch caption allowance holds for captions of up to about 8 lines at 9 pt; the S2 and M4 captions are near that length and should be shortened for the paper.
+3. Benchmark-scale checks use synthetic tables, not benchmark results.

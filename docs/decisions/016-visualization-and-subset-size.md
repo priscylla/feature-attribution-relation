@@ -193,3 +193,102 @@ Code: `296d8be` (analysis v6, figures v2) and `a589258` (figures v3). Evidence: 
 **Determinism.** Constrained-layout positions could differ in the last bits between processes, which was observed as a rare one-file byte difference. Positions are therefore snapped to a 1e-4 figure-fraction grid and the layout is frozen before export. 32 exports are byte-identical across 8 processes, with a cross-process test.
 
 **Versions.** Superseded artifacts are kept: analyses v5 and figures v1 and v2.
+
+## Amendment 2: visualisation and reporting revision after the visual review (2026-12-20)
+
+### Decision and scope
+
+**The lead's review.** The lead reviewed the v3 package and approved:
+- the technical implementation of M8;
+- the matched-target correction;
+- STIXGeneral as the current publication font.
+
+They asked for a final visualisation and reporting revision.
+
+**Unchanged:** SAP v2.0, benchmark-v6, N = 500, estimands, hypotheses, eligibility rules, numerical results and predetermined selection rules. No upstream artifact was recomputed: the analysis is still `analysis-d18497a6e25c`.
+
+**Records:** code `304b5c4`; artifact `figures-52b6a426b80c` (figures stage 5, spec 5, style 4); evidence in [m8-pilot.md §9](../pilot/m8-pilot.md).
+
+### Layout and typography
+
+**Size.** Publication figures fit the ICML text area (6.75 × 9 in), keeping at least 1 in for the caption: **at most 6.75 × 8 in**.
+- Dataset rows shrink when six panels are shown.
+- `max_datasets` is capped at 6.
+- S1 continues over pages of four panels.
+
+**Type.**
+- Every text is at least **7 pt** at the final printed size: labels 8 pt; ticks, legends, numerical annotations and the status line 7 pt.
+- STIXGeneral, TrueType-embedded, in vector PDF.
+- The development style pins its own mathtext font, so it no longer depends on render order.
+
+**Layout audit.** `style.audit` runs on every exported page and is recorded in the manifest. It renders the page, collects the texts actually drawn, and reports:
+- the figure size;
+- the smallest type;
+- texts outside the figure;
+- overlapping texts;
+- texts below a 4.5:1 contrast ratio, against white or against the heatmap cell colour.
+
+Tests require a clean audit for the pilot, for the benchmark-scale synthetic tables, and for 1, 3 and 6 dataset panels.
+
+### Figures
+
+**M1:**
+- Spearman ρ_S notation;
+- an explanatory axis label;
+- a full caption stating that the association is not causal.
+
+**M2:**
+- legend outside the data panels;
+- a strip of the illustrative run's labelled checkpoints, where coinciding selections are aligned and joined by a line;
+- x ticks at 0, 10² and 10⁴;
+- non-highlighted seeds drawn darker;
+- y axes shared within each metric row (evaluated: it makes datasets comparable and removes repeated tick labels; dataset-specific detail is somewhat compressed).
+
+**M3:**
+- two-line estimator labels with the defined/planned run counts;
+- the caption keeps the RQ2 qualification (training progression only; E2–E6 not implemented).
+
+**M4:**
+- **Two layouts** for the lead's choice: A, compact (datasets as rows), is the stage default; B (datasets as columns, H3a and H3b as rows) is rendered as `M4_rq3_local_layout_B`, tier "review alternative". The layout not chosen will be removed under a new specification version.
+- **Symmetric-log x axis** (linear between −1 and 1). It is a display transformation only; the source is identical across layouts and scales, and a test asserts this.
+- True classes are distinguished by marker shape as well as colour.
+- Correlations are stated to be computed from individual instances, not the bin medians.
+- All seeds, the five quantile bins, the IQR bands and the fixed selection are kept.
+
+**S1:**
+- lower triangle only;
+- cell text black or white, whichever contrasts more with the cell;
+- the overall panel comes first and aggregates every eligible family;
+- pages of four panels.
+
+**S2:**
+- actual numerical spacing of the sample sizes, with the axis shared across panels;
+- tick labels on the bottom row only;
+- a legend entry and the caption explain the band (seed min(seeds)) and the percentages (the lowest defined share);
+- the structural-convergence limitation is kept.
+
+**S3** (mandatory reporting correction):
+- every row reports its contributing families, computed dynamically:
+  - **defined:** a defined family estimate;
+  - **eligible:** the specification applies, e.g. k < d (`family_inference.n_families_planned`);
+  - **planned:** the families of the experiment's planned units, from the completeness record;
+- the diamond is open when fewer than the planned families contribute;
+- the caption explains that rows can differ in population;
+- a specification missing from the analysis is shown as "not in the analysis", never dropped;
+- pilot: FA@10 has 2 defined, 2 eligible and 3 planned families, while FA@3 and FA@5 have 3/3/3;
+- benchmark scale (verified against benchmark-v6 and SAP §3.1): k = 3: 19 datasets and 15 families; k = 5: 18 and 14; k = 10: 14 and 12.
+
+**S4:**
+- smaller, translucent markers;
+- coinciding labelled checkpoints counted in the panel and explained;
+- the requirement text reads: "All panels require at least 30 matched instances. H3a and H3b additionally require at least 10 instances per true class."
+
+### Versions
+
+- `figures-753227852482` (stage 4) was created during this revision. It counted the units mapping's 15 families as "planned" in the pilot, and two axis labels touched the status line. It is superseded and retained.
+- The v3 artifact `figures-37b2ef43b04c` is also retained.
+
+### Open points for the lead
+
+1. The choice of M4 layout, A or B, and of the x axis, symlog or linear.
+2. SAP §3.1 specifies a **matched-dataset comparison of k values** (the 14 datasets eligible for k = 3, 5 and 10). The analysis layer does not implement it yet. It is not part of S3, and it was not added here, because the lead excluded new analyses in this revision. Implementing it would be an analysis-stage version bump with no change to the SAP.

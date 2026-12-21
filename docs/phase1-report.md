@@ -1,6 +1,6 @@
 # Phase 1 completion report: framework and pilot (M0–M8)
 
-- **Status:** prepared for the project lead's final visual review. **Phase 1 is not formally closed** until the lead authorises it.
+- **Status:** updated after the visual and reporting revision (ADR-016 amendment 2; figures v5). The technical implementation of M8, the matched-target correction and STIXGeneral are approved. **Phase 1 is not formally closed** until the lead gives final approval.
 - **Date:** 2026-12-20.
 - **Scope:** RQ1–RQ3 (ADR-006). Experiments E1 and E9 implemented on the pilot; E2–E6 are designs only; E7 and E8 removed.
 
@@ -16,7 +16,7 @@
 | M5 | Ten attribution methods (Captum, shap, lime); logit target primary, probability target as sensitivity; numerical checks | ADR-010, 013, pilot/m5 |
 | M6 | Agreement metrics (FA, SA, RA, SRA; Spearman, Kendall, cosine; exact tie expectations); **SAP v2.0 frozen** (`b89611b`); analysis stage | ADR-014, pilot/m6 |
 | M7 | Stage runner: dry run, waves, workers, shards, resumability, exit codes; streaming analysis; exact input keys; partial-experiment safeguards | ADR-015, pilot/m7-runner |
-| M8 | Conditional subset-size stability; scientific figures (four main, four supplementary; development and publication styles); matched probability-target comparison | ADR-016, pilot/m8 |
+| M8 | Conditional subset-size stability; scientific figures (four main, four supplementary; development and publication styles; publication layout audited to the ICML text area and ≥ 7 pt; S3 family coverage); matched probability-target comparison | ADR-016 (amendments 1–2), pilot/m8 |
 
 ## 2. Frozen decisions
 
@@ -80,16 +80,15 @@ Execution under Slurm uses per-stage array jobs with `afterok` (template unteste
 4. **Correctness comparisons** (≥ 30 and ≥ 30 per class) are rarely eligible in the pilot. Low coverage is expected at the benchmark too, and it is reported, not relaxed.
 5. **Subset-size stability** is conditional on the existing subset.
 6. **E2–E6** are designs only. H2 awaits E4, and its interim adjustment is reported as pending.
-7. **Publication fonts** use STIXGeneral with TrueType embedding; Type 1 TeX Gyre Termes would need a TeX installation (see the decisions below).
+7. **Publication fonts:** STIXGeneral with TrueType embedding (approved). Type 1 export would need a TeX installation.
+8. **Figure layout audit** covers text only; overlap between annotations and data markers is checked visually. Captions are drafts: the longest (S2, M4) are close to the 1-inch caption allowance.
+9. **SAP §3.1 matched-dataset comparison of k values** (14 datasets eligible for k = 3, 5 and 10) is not implemented in the analysis layer (see the decisions below).
 
 ## 6. Unresolved decisions for the lead
 
-1. **Visual review:** the M8 figure package (M1–M4 main and S1–S4 supplementary layouts, publication style).
-2. **Publication typeface:**
-   - keep STIXGeneral, Times-compatible, with embedded TrueType (current; no new dependency);
-   - or install TeX (MacTeX/BasicTeX) for Type 1 TeX Gyre Termes through `usetex` (substantial dependency);
-   - or install the TeX Gyre Termes OTF files for TrueType-style embedding (small download; needs a fontconfig check).
-3. **pdffonts:** install poppler with Homebrew to cross-check the in-repo font audit (optional).
+1. **M4 layout:** A (datasets as rows; 7.45 in at benchmark scale) or B (datasets as columns, H3a and H3b as rows; 4.0 in). Also the x axis: symmetric-log (recommended; display only) or linear. The recommendation is B with the symmetric-log axis: compact, with the H3a and H3b rows aligned to the hypotheses.
+2. **Matched-dataset k comparison (SAP §3.1):** implement it in the analysis layer before the benchmark (an analysis-stage version bump, no SAP change), or record it as deferred.
+3. **pdffonts:** optionally install poppler with Homebrew to cross-check the in-repo font audit.
 4. **Phase 1 closure,** and authorisation of Phase 2:
    - the full benchmark run (≈ 90 CPU-hours, dominated by attribution);
    - the designs of E2–E6, including E4 for H2.
