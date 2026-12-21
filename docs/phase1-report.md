@@ -71,7 +71,7 @@ Superseded artifacts are all retained.
 **Validation of new calculations:** independent SciPy and pandas recomputations from the stored inputs, all exact:
 - 100 F1 local estimates (maximum difference 9 × 10⁻¹⁷);
 - 100 F2 correctness contrasts;
-- 2,500 F3 bins and 800 aggregated bin summaries;
+- all 5,000 F3 per-state bin rows and all 800 aggregated bin summaries (the closure check covered 2,500 per-state rows, one scale per quantity; it was extended to all 5,000 on 2026-12-21, at the start of Phase 2);
 - 15,408 matched-k estimates.
 
 **Your reference values:** the matched-k references (H1 FA@3, FA@5, FA@10: 0.454696, 0.527478, 0.676741) are reproduced.
