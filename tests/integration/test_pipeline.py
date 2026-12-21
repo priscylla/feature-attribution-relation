@@ -532,7 +532,8 @@ def test_partial_analysis_is_labelled_everywhere(exp, tmp_path):
               allow_partial=True)
     s = ArtifactStore(part)
     names = [f.stem for f in s.path(ANALYSIS_STAGE, rep.analysis_id).glob("*.parquet")]
-    assert len(names) == 20  # v6: + target_comparison_local; v7: + 4 k_matched tables
+    assert len(names) == 24  # v6: + target_comparison_local; v7: + 4 k_matched tables;
+    # v8: + labelled_coverage, probability_bins, probability_bin_summary/_hierarchy
     for name in names:
         t = load_analysis_table(s, rep.analysis_id, name)
         assert set(NEW_COLUMNS["*"]) <= set(t.columns), name
@@ -722,3 +723,48 @@ def test_dataset_selection_is_outcome_independent(exp):
     assert inp.datasets() == ["ds00", "ds03", "ds05", "ds08", "ds10"]  # d percentiles
     inp._cache["runs"] = runs.iloc[:4]
     assert inp.datasets() == ["ds00", "ds01", "ds02", "ds03"]  # all, ordered by d, then key
+
+
+def test_adr017_outputs_on_the_experiment(exp, tmp_path):
+    """ADR-017 on a complete experiment: no expected labelled-checkpoint estimand is
+    uncomputed; probability bins and their summaries; family-level reasons; and the
+    degenerate-vector report through its CLI, with denominators equal to the vectors."""
+    from farel import cli
+    from farel.agreement.stage import load_vector_diagnostics
+    from farel.analysis.labelled import LABELS
+
+    s = ArtifactStore(exp["store"])
+    aid = exp["report"].analysis_id
+    cov = load_analysis_table(s, aid, "labelled_coverage")
+    assert len(cov) and set(cov.checkpoint) == set(LABELS)
+    assert not (cov.category == "uncomputed").any()
+    runs = cov.groupby(["run_id", "target"]).size()
+    assert (runs == runs.iloc[0]).all()  # the same expected grid for every run and target
+    pb = load_analysis_table(s, aid, "probability_bins")
+    assert set(pb.scale) == {"raw", "temperature_scaled"}
+    assert set(pb.quantity) == {"confidence", "p_true", "p1"}
+    ps = load_analysis_table(s, aid, "probability_bin_summary")
+    assert len(ps) and {"n_families_defined", "total_n", "class"} <= set(ps.columns)
+    fi = load_analysis_table(s, aid, "family_inference")
+    assert {"ineligible_family_reasons", "families_without_estimates",
+            "n_families_experiment"} <= set(fi.columns)
+    fe = load_analysis_table(s, aid, "family_estimates")
+    assert set(fe.eligibility) <= {"eligible", "ineligible: no defined dataset"}
+    out = tmp_path / "report"
+    rc = cli.main(["agreement", "report", "--config", str(exp["config"]),
+                   "--store", str(exp["store"]), "--cache", str(exp["store"].parent / "cache"),
+                   "--out", str(out)])
+    assert rc == 0
+    obs = pd.read_csv(out / "degenerate_observations_logit.csv")
+    n_vectors = 0
+    import json
+    for m in (json.loads((s.path(ANALYSIS_RUN_STAGE, i) / "analysis_run.json").read_text())
+              for i in s.list_ids(ANALYSIS_RUN_STAGE)):
+        if m["target"] == "logit":
+            n_vectors += sum(len(load_vector_diagnostics(s, v))
+                             for v in m["vector_diagnostics_ids"])
+    for g, o in obs.groupby("grouping"):
+        assert o.groupby("value").denominator.first().sum() == n_vectors, g
+    assert set(obs.grouping) == {"method", "dataset_key", "model", "seed", "step", "regime",
+                                 "target", "confidence_bin", "correct_p0_5", "y",
+                                 "predicted_class"}

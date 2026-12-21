@@ -85,7 +85,14 @@ def hierarchy(runs: pd.DataFrame, keys: Sequence[str], value: str = "value",
                       "fisher": fisher_mean(g["fisher"].to_numpy(), clip) if correlation
                       else np.nan,
                       "mean_complete_runs": _mean(g.loc[g["complete_runs"], "mean"].to_numpy()),
-                      "n_datasets_complete_runs": int(g["complete_runs"].sum())})
+                      "n_datasets_complete_runs": int(g["complete_runs"].sum()),
+                      # family-level eligibility and the reasons of its undefined datasets
+                      # (ADR-017 F7); dataset-level reasons and counts are unchanged
+                      "eligibility": "eligible" if ok.any() else
+                      "ineligible: no defined dataset",
+                      "exclusion_reasons": "; ".join(
+                          f"{x.dataset_key} ({x.exclusion_reasons or 'undefined'})"
+                          for x in g[~ok].sort_values("dataset_key").itertuples())})
     return {"datasets": datasets, "families": pd.DataFrame(frows)}
 
 
@@ -161,6 +168,11 @@ def family_inference(families: pd.DataFrame, column: str = "mean", n_boot: int =
     out: dict[str, object] = {
         "n_families_planned": len(v), "n_families_defined": int(ok.sum()),
         "ineligible_families": ";".join(sorted(families.loc[~ok, "family"].astype(str))),
+        "ineligible_family_reasons": "; ".join(
+            f"{f}: {r or 'no defined dataset'}" for f, r in sorted(zip(
+                families.loc[~ok, "family"].astype(str),
+                families.loc[~ok, "exclusion_reasons"] if "exclusion_reasons" in families
+                else [""] * int((~ok).sum()), strict=True))),
         "mean": float(d.mean()) if len(d) else np.nan,
         "median": float(np.median(d)) if len(d) else np.nan,
         "sd": float(d.std(ddof=1)) if len(d) > 1 else np.nan,

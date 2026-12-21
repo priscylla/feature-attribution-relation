@@ -36,6 +36,16 @@ runs; only run-level estimates and family summaries are held in memory. Files::
     family_inference.parquet     family-level summaries and tests for every estimand, with its
                                  SAP §9.4 class, tags and inferential use
     hypotheses.parquet           H1, H2, H3a, H3b (Holm) and S1a-S4 (BY; BH sensitivity)
+    labelled_coverage.parquet    per (target, run, label, metric, policy/threshold): every
+                                 expected labelled-checkpoint sensitivity estimand classified
+                                 as defined, undefined, ineligible, not applicable or
+                                 uncomputed (ADR-017 F1)
+    probability_bins.parquet     per (target, run, distinct labelled step, scale, quantity,
+                                 fixed probability bin): counts, percentages, class
+                                 composition and FA@3 agreement summaries (ADR-017 F3)
+    probability_bin_summary.parquet, probability_bin_hierarchy.parquet
+                                 bin means aggregated run -> dataset -> family with coverage
+                                 (descriptive; no tests)
     k_matched_population.parquet per planned dataset: effective d, eligibility for every
                                  configured k, membership of the matched-dataset population and
                                  the reason (SAP §3.1)
@@ -81,7 +91,6 @@ from farel.analysis.classes import classify
 from farel.analysis.estimands import (
     class_adjusted,
     confidence_bands,
-    correctness_contrasts,
     correlation,
     trajectory_estimates,
 )
@@ -92,7 +101,17 @@ from farel.analysis.inputs import (
     completeness_record,
     verify_run_inputs,
 )
-from farel.analysis.k_matched import k_matched_analysis, matched_population
+from farel.analysis.k_matched import k_matched_analysis, matched_population, split_topk
+from farel.analysis.labelled import (
+    THRESHOLDS,
+    label_rows,
+    label_steps,
+    labelled_coverage,
+    local_and_correctness,
+    probability_bin_estimates,
+    probability_bin_summary,
+    probability_bins,
+)
 from farel.analysis.protocol import protocol_file_sha256, protocol_record
 from farel.analysis.specs import AnalysisConfig
 from farel.data.manifest import BenchmarkManifest
@@ -113,9 +132,14 @@ ANALYSIS_STAGE = "analyses"
 #    eligible instances (table target_comparison_local; M8 review); other tables unchanged
 # 7: matched-dataset comparison of k values (SAP §3.1, §9.4; tables k_matched_*); existing
 #    tables unchanged
-ANALYSIS_STAGE_VERSION = 7
+# 8: ADR-017: uniform labelled-checkpoint sensitivities and correctness thresholds (from
+#    analysis_runs 3), probability-bin summaries, labelled-checkpoint coverage, family-level
+#    eligibility and reasons; every pre-existing estimate unchanged
+ANALYSIS_STAGE_VERSION = 8
 # analysis_runs 2: exact input-key verification (refuses mismatches); condition_id recorded
-ANALYSIS_RUN_STAGE, ANALYSIS_RUN_STAGE_VERSION = "analysis_runs", 2
+# analysis_runs 3: ADR-017 F1 (every policy, metric and k at every distinct labelled step), F2
+#    (correctness thresholds), F3 (probability bins per state), labelled-checkpoint coverage
+ANALYSIS_RUN_STAGE, ANALYSIS_RUN_STAGE_VERSION = "analysis_runs", 3
 PROVENANCE_COLUMNS = ("analysis_id", "experiment_complete", "sap_version")
 NEW_COLUMNS = {"*": PROVENANCE_COLUMNS, "hypotheses": ("reportable_as_confirmatory",),
                "run_estimates": ("condition_id",)}  # added in v5 (excluded from comparisons)
@@ -152,6 +176,12 @@ def dataset_units(manifest_path: str | Path) -> pd.DataFrame:
 # --------------------------------------------------------------------------- per run
 
 
+# recorded by the evaluation stage when configured: alternative correctness thresholds
+# (ADR-017 F2) and raw and temperature-scaled probabilities (F3)
+EVAL_OPTIONAL = ("correct_val_balacc", "correct_train_prior", "p1", "confidence", "p_true",
+                 "p1_ts", "confidence_ts", "p_true_ts")
+
+
 def _eval_inputs(store: ArtifactStore, evaluation_id: str) -> dict[str, Any]:
     ck = load_evaluation_table(store, evaluation_id, "checkpoints")
     g = load_evaluation_table(store, evaluation_id, "global_metrics")
@@ -160,8 +190,9 @@ def _eval_inputs(store: ArtifactStore, evaluation_id: str) -> dict[str, Any]:
     perf = pd.DataFrame({"step": auc.index.astype(int), "roc_auc_test": auc["test"].to_numpy(),
                          "roc_auc_subset": auc["subset"].to_numpy()})
     labelled = {lab: int(ck.loc[ck[f"is_{lab}"], "step"].iloc[0]) for lab in LABELS}
-    inst = load_evaluation_table(store, evaluation_id, "instances")[
-        ["_instance_id", "step", "y", "logit", "abs_logit", "true_class_logit", "correct_p0_5"]]
+    inst = load_evaluation_table(store, evaluation_id, "instances")
+    inst = inst[["_instance_id", "step", "y", "logit", "abs_logit", "true_class_logit",
+                 "correct_p0_5", *[c for c in EVAL_OPTIONAL if c in inst.columns]]]
     for name, df, key in (("instances", inst, ["step", "_instance_id"]),
                           ("performance", perf, ["step"]), ("checkpoints", ck, ["step"])):
         if df.duplicated(key).any():
@@ -271,54 +302,23 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
                     variant=col, estimator="spearman", performance="roc_auc_test",
                     value=res["r"], n=res["n"], status=res["status"], perfect=res["perfect"])
 
-    # Local estimands
+    # Local estimands and correct-vs-incorrect contrasts: every policy, metric and k at every
+    # distinct labelled step, each computed once (ADR-017 F1); correctness thresholds (F2)
     insts = inst.merge(ev["instances"], on=["step", "_instance_id"], how="left",
                        validate="1:1")
-    local_rows, corr_rows, band_rows = [], [], []
-    label_of = {}
-    for lab, s in labelled.items():
-        label_of.setdefault(s, []).append(lab)
-    for step in steps:
-        g = insts[insts.step == step]
-        y = g["y"].to_numpy()
-        for metric in metrics:
-            for policy in ("complete_case", "available_pairs", "flag_excluded"):
-                if policy != "complete_case" and step != primary:
-                    continue
-                col = f"{metric}__cc" if policy != "available_pairs" else f"{metric}__ap"
-                a = g[col].to_numpy(dtype=float)
-                if policy == "flag_excluded":
-                    a = np.where(g["flagged"].fillna(False).to_numpy(bool), np.nan, a)
-                for pred in PREDICTORS:
-                    for e in class_adjusted(a, g[pred].to_numpy(dtype=float), y, cfg.min_class):
-                        local_rows.append({**keys, "step": int(step), "metric": metric,
-                                           "policy": policy, "predictor": pred, **e})
-                if policy == "complete_case" and (step == primary or metric == "fa_k3"):
-                    for e in correctness_contrasts(a, g["correct_p0_5"].to_numpy(bool), y,
-                                                   cfg.min_subgroup):
-                        corr_rows.append({**keys, "step": int(step), "metric": metric, **e})
-        if step == primary and "fa_k3" in metrics:
-            for e in confidence_bands(g["fa_k3__cc"].to_numpy(float), g["abs_logit"].to_numpy(),
-                                      g["correct_p0_5"].to_numpy(bool), y, cfg.n_bands,
-                                      cfg.min_subgroup):
-                band_rows.append({**keys, "step": int(step), "metric": "fa_k3", **e})
-    local = pd.DataFrame(local_rows)
-    corr = pd.DataFrame(corr_rows)
-    for step, labs in label_of.items():
+    local, corr = local_and_correctness(insts, metrics, steps, labelled, cfg.min_class,
+                                        cfg.min_subgroup, keys)
+    band_rows = []
+    if "fa_k3" in metrics:
+        g = insts[insts.step == primary]
+        for e in confidence_bands(g["fa_k3__cc"].to_numpy(float), g["abs_logit"].to_numpy(),
+                                  g["correct_p0_5"].to_numpy(bool), g["y"].to_numpy(),
+                                  cfg.n_bands, cfg.min_subgroup):
+            band_rows.append({**keys, "step": int(primary), "metric": "fa_k3", **e})
+    for step, labs in label_steps(labelled).items():
         for lab in labs:
-            lr = local[local.step == step]
-            for e in lr.itertuples():
-                add(analysis="local", checkpoint=lab, metric=e.metric, policy=e.policy,
-                    estimator=e.estimator, predictor=e.predictor, value=e.r, n=e.n,
-                    status=e.status, perfect=e.perfect)
-            cr = corr[corr.step == step]
-            for e in cr.itertuples():
-                if e.estimator in ("eligible_classes", "both_required"):
-                    for measure in ("mean_diff", "median_diff", "cliffs_delta"):
-                        add(analysis="correctness", checkpoint=lab, metric=e.metric,
-                            policy="complete_case", estimator=e.estimator, measure=measure,
-                            value=getattr(e, measure), n=e.n_correct + e.n_incorrect,
-                            status=e.status, perfect=False, class_coverage=e.class_coverage)
+            for rec in label_rows(local, corr, step, lab):
+                add(**rec)
             st = state[state.step == step]
             for e in st.itertuples():
                 add(analysis="level", checkpoint=lab, metric=e.metric, policy=e.policy,
@@ -366,11 +366,16 @@ def _run_analysis(store: ArtifactStore, r: Any, cfg: AnalysisConfig,
         for k, v in keys.items():
             df[k] = v
     bands = pd.DataFrame(band_rows)
+    lcov = labelled_coverage(pd.DataFrame(run_rows), metrics, meta["config"]["ks"], d,
+                             [t for t in THRESHOLDS if f"correct_{t}" in insts], keys)
+    pbins = (probability_bins(insts, labelled, keys) if "fa_k3" in metrics
+             else pd.DataFrame())
     runs_df = pd.DataFrame(run_rows).assign(run_id=r.run_id, dataset_key=r.dataset_key,
                                             seed=r.seed)
     return {"instance": inst, "state": state, "pairs": pm, "het": het, "local": local,
             "correctness": corr, "bands": bands, "runs": runs_df,
-            "coverage": pd.DataFrame(cov_rows), "exclusions": excl, "labelled": labelled}
+            "coverage": pd.DataFrame(cov_rows), "exclusions": excl, "labelled": labelled,
+            "lcoverage": lcov, "probbins": pbins}
 
 
 def _target_comparison(res_logit: dict, res_prob: dict, run_id: str,
@@ -550,6 +555,39 @@ def family_level(run_est: pd.DataFrame, config: AnalysisConfig
     return h, pd.DataFrame(inf_rows)
 
 
+def families_without_estimates(inference: pd.DataFrame, families: pd.DataFrame,
+                               planned: pd.DataFrame) -> pd.DataFrame:
+    """Add the experiment's planned families that have no estimate of a specification, with
+    the reason (ADR-017 F7). ``planned``: per planned dataset, its family and effective d
+    (NaN without an available run)."""
+    present = (families.groupby(SPEC_KEYS, sort=False)["family"].agg(set).to_dict()
+               if len(families) else {})
+    fam_ds = planned.groupby("family")["d"].apply(list).to_dict()
+    planned_fams = sorted(fam_ds)
+    cache: dict[tuple, str] = {}
+    out = []
+    for row in inference[SPEC_KEYS].itertuples(index=False, name=None):
+        if row not in cache:
+            spec = dict(zip(SPEC_KEYS, row, strict=True))
+            tk = split_topk(str(spec["metric"]))
+            missing = []
+            for f in planned_fams:
+                if f in present.get(row, set()):
+                    continue
+                ds = fam_ds[f]
+                if any(not np.isfinite(x) for x in ds):
+                    why = "no available run (partial experiment)"
+                elif tk is not None and all(tk[1] >= x for x in ds):
+                    why = "k_ineligible: k >= d for every dataset"
+                else:
+                    why = "no run-level estimate"
+                missing.append(f"{f} ({why})")
+            cache[row] = "; ".join(missing)
+        out.append(cache[row])
+    return inference.assign(n_families_experiment=len(planned_fams),
+                            families_without_estimates=out)
+
+
 def hypothesis_index() -> dict[tuple, tuple[str, str]]:
     """Specification tuple (SPEC_KEYS order) -> (hypothesis family, hypothesis label)."""
     return {tuple(h["spec"][k] for k in SPEC_KEYS): (h["family"], h["hypothesis"])
@@ -615,7 +653,8 @@ def hypotheses_table(inference: pd.DataFrame, cfg: AnalysisConfig,
 STREAMED = {"instance": "instance_agreement", "state": "state_agreement",
             "pairs": "state_pair_means", "het": "state_heterogeneity", "local": "state_local",
             "correctness": "correctness", "bands": "confidence_bands", "coverage": "coverage",
-            "exclusions": "exclusions"}
+            "exclusions": "exclusions", "lcoverage": "labelled_coverage",
+            "probbins": "probability_bins"}
 RUN_TABLES = (*STREAMED, "runs")
 ROW_GROUP_ROWS = 65_536
 
@@ -837,6 +876,28 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
             agreements.append({"dataset_key": r.dataset_key, "n_features": am["n_features"],
                                "ks": am["config"]["ks"], "k_eligible": am["k_eligible"]})
         population, ks = matched_population(planned["dataset_key"], units, agreements)
+        # families of the experiment without any estimate of a specification (ADR-017 F7)
+        inference = families_without_estimates(
+            inference, h["families"], population.set_index("dataset_key")[["family", "d"]])
+        # probability-bin summaries (ADR-017 F3): per state, then run -> dataset -> family
+        info = pd.DataFrame([{k: m[k] for k in ("run_id", "target", "dataset_key", "model",
+                                                "seed")} for m in run_meta])
+        pbins = pd.concat([read_parquet(d / "probbins.parquet") for d in dirs],
+                          ignore_index=True)
+        pb_est = (probability_bin_estimates(pbins).merge(info, on=["run_id", "target"],
+                                                         validate="many_to_one")
+                  .merge(units, on="dataset_key", how="left", validate="many_to_one")
+                  if len(pbins) else pd.DataFrame())
+        if len(pb_est):
+            pb_h = hierarchy(pb_est, SPEC_KEYS, "value", correlation=False)
+            pb_sum = probability_bin_summary(pb_est, pb_h, SPEC_KEYS)
+            pb_sum = pd.concat([pb_sum, pd.DataFrame(
+                [classify(dict(zip(SPEC_KEYS, k, strict=True)), hypothesis_index(), SPEC_KEYS)
+                 for k in pb_sum[SPEC_KEYS].itertuples(index=False, name=None)])], axis=1)
+            pb_hier = pd.concat([pb_h["datasets"].assign(level="dataset"),
+                                 pb_h["families"].assign(level="family")], ignore_index=True)
+        else:
+            pb_sum, pb_hier = pd.DataFrame(), pd.DataFrame()
         km = k_matched_analysis(run_est, population, ks, inference, SPEC_KEYS,
                                 NON_CORRELATION, config.fisher_clip)
         comparison = pd.concat(comparisons, ignore_index=True) if comparisons else pd.DataFrame()
@@ -849,7 +910,9 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                  "k_matched_population": km["population"],
                  "k_matched_dataset_estimates": km["datasets"],
                  "k_matched_family_estimates": km["families"],
-                 "k_matched_summary": km["summary"]}
+                 "k_matched_summary": km["summary"],
+                 "probability_bin_summary": pb_sum,
+                 "probability_bin_hierarchy": pb_hier}
         for name, df in files.items():
             write_parquet(df.reset_index(drop=True).assign(**prov), out / f"{name}.parquet",
                           metadata=meta)

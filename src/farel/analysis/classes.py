@@ -12,10 +12,12 @@ checkpoint, metric, policy, variant, estimator, performance, predictor, measure)
 5. ``sensitivity``: any listed sensitivity component (k = 5 and 10; SA0, SRA0; available pairs;
    numerical-flag exclusion; matched instances; initialisation included; subset ROC-AUC;
    first differences; labelled checkpoints other than the primary for RQ3; the probability
-   target; correctness with both classes required).
+   target; correctness with both classes required; alternative correctness thresholds;
+   temperature scaling of probability-binned summaries).
 6. ``complementary``: any listed complementary component (Spearman, Kendall and cosine
    agreement; r_P and tau_b for H1; FA_adj; unadjusted pooled, equal-weighted and per-class
-   RQ3 estimates; median difference and Cliff's delta).
+   RQ3 estimates; median difference and Cliff's delta; descriptive summaries by
+   probability bin).
 7. ``descriptive``: agreement levels (never tested).
 8. ``exploratory``: any remaining combination not listed in the SAP (for example a secondary
    metric combined with a secondary H1 variant).
@@ -72,7 +74,8 @@ def _components(spec: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
             sec.append(f"{spec['variant']} regime")
         if spec["estimator"] == "partial_step":
             sec.append("partial on step")
-    if a in ("local", "correctness") and spec["checkpoint"] not in ("primary", ""):
+    if a in ("local", "correctness", "probability_bin") and spec["checkpoint"] not in (
+            "primary", ""):
         sens.append(f"checkpoint {spec['checkpoint']}")
     if a == "local":
         est, pred = spec["estimator"], spec["predictor"]
@@ -92,6 +95,12 @@ def _components(spec: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
             comp.append(spec["measure"])
         if spec["measure"] == "mean_diff" and spec["estimator"] == "eligible_classes":
             sec.append("correct minus incorrect")
+    if a == "correctness" and str(spec["variant"]).startswith("threshold:"):
+        sens.append(f"correctness threshold {spec['variant'].split(':', 1)[1]}")
+    if a == "probability_bin":
+        comp.append("descriptive summary by probability bin")
+        if spec["variant"] == "temperature_scaled":
+            sens.append("temperature scaling")
     if a == "level_fa_adj":
         comp.append("FA_adj")
     return sens, comp, sec
