@@ -1,9 +1,11 @@
 """Stage ``figures`` (M8, ADR-016 D9): content-addressed figures of one analysis.
 
 ``figures/<id>`` (parents: the analysis and the subset-size artifacts):
-    <name>.pdf, <name>.png   the figure (deterministic export)
-    <name>.csv               its source data (verified against the analysis tables)
-    figures.json             manifest: tier, values verified, selection rule, provenance
+    <name>.pdf, <name>.png                 development style (review)
+    <name>.publication.pdf/.png            publication style
+    <name>.csv                             source data, verified against the source tables
+    figures.json                           manifest: tier, captions, values verified, font
+                                           audit, selection rule, status, provenance
 """
 
 from __future__ import annotations
@@ -17,12 +19,18 @@ import matplotlib
 from farel.analysis.protocol import protocol_record
 from farel.figures.build import FIGURES, Inputs
 from farel.figures.specs import FigureConfig
-from farel.figures.style import STYLE_VERSION, save, stamp
+from farel.figures.style import MODES, STYLE_VERSION, pdf_fonts, save, set_mode, stamp
 from farel.ids import make_id
 from farel.storage import ArtifactStore, read_json, write_json
 
-FIG_STAGE, FIG_STAGE_VERSION = "figures", 1
-FIGURE_SPEC_VERSION = 1
+# 2: matched probability-target comparison (S4), palette rules, aggregates over all
+#    families, complete source verification, publication style (M8 review)
+FIG_STAGE, FIG_STAGE_VERSION = "figures", 2
+FIGURE_SPEC_VERSION = 2
+SELECTION_RULE = ("datasets: all if <= max_datasets, else the 0/25/50/75/100th percentiles of "
+                  "the input dimension d (positions rounded half up), ordered by d; runs: "
+                  "every seed of the primary model drawn, seed min(seeds) highlighted "
+                  "(outcome-independent, ADR-016); aggregates over every eligible family")
 
 
 def figures_id_for(analysis_id: str, subset_ids: list[str], config: FigureConfig) -> str:
@@ -31,6 +39,33 @@ def figures_id_for(analysis_id: str, subset_ids: list[str], config: FigureConfig
                                "style_version": STYLE_VERSION,
                                "matplotlib": matplotlib.__version__, "config": config},
                    [analysis_id, *sorted(subset_ids)])
+
+
+def render_all(inp: Inputs, out: Path, status: str, watermark: str | None,
+               provenance: str) -> dict[str, Any]:
+    """Build, verify and export every figure in both styles; returns the manifest."""
+    manifest = {}
+    for name, (tier, build, verify) in FIGURES.items():
+        entry: dict[str, Any] = {"tier": tier}
+        for m in MODES:
+            set_mode(m)
+            fig, src = build(inp)
+            entry.setdefault("title", getattr(fig, "farel_title", ""))
+            entry.setdefault("caption", getattr(fig, "farel_note", ""))
+            stamp(fig, status, watermark)
+            base = out / (name if m == "development" else f"{name}.publication")
+            pdf, _ = save(fig, base, subject=f"{name} | {provenance}")
+            fonts = pdf_fonts(pdf)
+            entry[f"fonts_{m}"] = sorted({f"{f['name']} ({f['subtype']}, "
+                                          f"{'embedded' if f['embedded'] else 'NOT embedded'})"
+                                          for f in fonts})
+            if m == "development":
+                entry["values_verified"] = int(verify(inp, src))
+                entry["source_rows"] = len(src)
+                src.to_csv(out / f"{name}.csv", index=False)
+        set_mode("development")
+        manifest[name] = entry
+    return manifest
 
 
 def materialize_figures(store: ArtifactStore, analysis_id: str, subset_ids: dict[str, str],
@@ -43,25 +78,17 @@ def materialize_figures(store: ArtifactStore, analysis_id: str, subset_ids: dict
         inp = Inputs(store, analysis_id, dict(subset_ids), config.max_datasets,
                      config.n_bands)
         complete = inp.complete
-        label = (f"{config.status_label} | {analysis_id} | SAP "
-                 f"{protocol_record()['sap_version']}")
-        manifest = {}
-        for name, (tier, build) in FIGURES.items():
-            fig, src, n_checked = build(inp)
-            stamp(fig, label, partial=not complete)
-            save(fig, out / name)
-            src.to_csv(out / f"{name}.csv", index=False)
-            manifest[name] = {"tier": tier, "values_verified": int(n_checked),
-                              "source_rows": len(src)}
+        sap = protocol_record()["sap_version"]
+        status = f"{config.status_label} | {analysis_id} | SAP {sap}".strip(" |")
+        manifest = render_all(inp, out, status, None if complete else "PARTIAL EXPERIMENT",
+                              f"{analysis_id}; SAP {sap}; "
+                              f"{'complete' if complete else 'PARTIAL'}")
         write_json({"analysis_id": analysis_id, "experiment_complete": complete,
                     "subset_size_ids": dict(sorted(subset_ids.items())),
                     "figures": manifest, "config": config,
                     "spec_version": FIGURE_SPEC_VERSION, "style_version": STYLE_VERSION,
-                    "matplotlib": matplotlib.__version__, "protocol": protocol_record(),
-                    "selection_rule": "datasets: all if <= max_datasets, else the 0/25/50/75/"
-                    "100th percentiles of input dimension d (ties by dataset_key), ordered "
-                    "by d; runs: every seed of the primary model drawn, seed min(seeds) "
-                    "highlighted (outcome-independent, ADR-016)",
+                    "styles": list(MODES), "matplotlib": matplotlib.__version__,
+                    "protocol": protocol_record(), "selection_rule": SELECTION_RULE,
                     "status_label": config.status_label}, out / "figures.json")
         return {"n_figures": len(manifest), "runtime_s": round(time.perf_counter() - t0, 3)}
 

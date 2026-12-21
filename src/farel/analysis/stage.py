@@ -25,6 +25,9 @@ runs; only run-level estimates and family summaries are held in memory. Files::
     confidence_bands.parquet     supplementary descriptive bands (primary checkpoint)
     target_comparison.parquet    logit vs probability on matched checkpoints and instances
                                  (defined with >= 30 matched instances; status and reason)
+    target_comparison_local.parquet  H3a/H3b-type estimates of both targets recomputed on
+                                 the same matched instances (primary checkpoint), with the
+                                 original single-target estimates, counts and statuses
     coverage.parquet             eligibility by |z| bin; missingness by pair and method
     exclusions.parquet           per (target, run, step, metric): why instances were excluded
                                  from the complete case (non-valid vectors, undefined pairs)
@@ -96,7 +99,9 @@ ANALYSIS_STAGE = "analyses"
 #    vector-diagnostics dependencies, the dataset-family mapping and the completeness record
 # 5: exact input keys and uniqueness (units with condition_id); provenance columns in every
 #    table; partial analyses never reject and are not reportable as confirmatory (M7 review)
-ANALYSIS_STAGE_VERSION = 5
+# 6: matched local (H3a/H3b) comparison of the attribution targets on the intersection of
+#    eligible instances (table target_comparison_local; M8 review); other tables unchanged
+ANALYSIS_STAGE_VERSION = 6
 # analysis_runs 2: exact input-key verification (refuses mismatches); condition_id recorded
 ANALYSIS_RUN_STAGE, ANALYSIS_RUN_STAGE_VERSION = "analysis_runs", 2
 PROVENANCE_COLUMNS = ("analysis_id", "experiment_complete", "sap_version")
@@ -392,6 +397,71 @@ def _target_comparison(res_logit: dict, res_prob: dict, run_id: str,
     return df
 
 
+LOCAL_PREDICTORS = {"h3a": "abs_logit", "h3b": "true_class_logit"}
+
+
+def _target_comparison_local(inst_logit: pd.DataFrame, inst_prob: pd.DataFrame,
+                             ev_instances: pd.DataFrame, run_id: str, step: int,
+                             cfg: AnalysisConfig) -> pd.DataFrame:
+    """Matched H3a/H3b-type comparison of the two attribution targets (SAP §9.4
+    sensitivity) at the primary checkpoint.
+
+    Both targets' class-size-weighted within-class r_S are recomputed on the *same*
+    instances: the intersection of the complete-case-eligible instance IDs of the two targets
+    for the metric. The matched estimates are defined with >= ``min_instances_state`` matched
+    instances (otherwise undefined with a reason) and the usual per-class minimum
+    (``min_class``); the original single-target estimates (each target's own eligible set)
+    are kept alongside. Predictors (|z|, (2y - 1)z) are model quantities, identical for both
+    targets.
+    """
+    a = inst_logit[inst_logit.step == step].set_index("_instance_id")
+    b = inst_prob[inst_prob.step == step].set_index("_instance_id")
+    e = ev_instances[ev_instances.step == step].set_index("_instance_id")
+    for name, df in (("logit", a), ("probability", b), ("evaluation", e)):
+        if df.index.duplicated().any():
+            raise InputError(f"{run_id}: duplicated instance keys ({name}) at step {step}")
+    rows = []
+    metrics = [c[:-4] for c in b.columns if c.endswith("__cc") and c in a.columns]
+    for m in metrics:
+        ea = set(a.index[np.isfinite(a[f"{m}__cc"])])
+        eb = set(b.index[np.isfinite(b[f"{m}__cc"])])
+        matched = sorted(ea & eb)
+        if not set(matched) <= set(e.index):
+            raise InputError(f"{run_id}: matched instances missing from the evaluation")
+        y_m = e.loc[matched, "y"].to_numpy()
+        base = {"run_id": run_id, "checkpoint": "primary", "step": int(step), "metric": m,
+                "n_logit_eligible": len(ea), "n_probability_eligible": len(eb),
+                "n_matched": len(matched), "n_logit_only": len(ea - eb),
+                "n_probability_only": len(eb - ea),
+                "n_matched_class0": int((y_m == 0).sum()),
+                "n_matched_class1": int((y_m == 1).sum())}
+        ok = len(matched) >= cfg.min_instances_state
+        for est, pred in LOCAL_PREDICTORS.items():
+            rec = dict(base, estimand=est, predictor=pred)
+            for tgt, df, elig in (("logit", a, ea), ("probability", b, eb)):
+                own = sorted(elig)
+                orig = next(x for x in class_adjusted(
+                    df.loc[own, f"{m}__cc"].to_numpy(float), e.loc[own, pred].to_numpy(float),
+                    e.loc[own, "y"].to_numpy(), cfg.min_class)
+                    if x["estimator"] == "class_weighted")
+                rec[f"{tgt}_original"] = orig["r"]
+                rec[f"{tgt}_original_status"] = orig["status"]
+                if ok:
+                    mt = next(x for x in class_adjusted(
+                        df.loc[matched, f"{m}__cc"].to_numpy(float),
+                        e.loc[matched, pred].to_numpy(float), y_m, cfg.min_class)
+                        if x["estimator"] == "class_weighted")
+                    rec[f"{tgt}_matched"] = mt["r"]
+                    rec[f"{tgt}_matched_status"] = mt["status"]
+                else:
+                    rec[f"{tgt}_matched"] = np.nan
+                    rec[f"{tgt}_matched_status"] = (f"undefined: n_matched < "
+                                                    f"{cfg.min_instances_state}")
+            rec["difference"] = rec["probability_matched"] - rec["logit_matched"]
+            rows.append(rec)
+    return pd.DataFrame(rows)
+
+
 # --------------------------------------------------------------------------- hypotheses
 
 PRIMARY = {"model": "mlp", "target": "logit", "metric": "fa_k3", "policy": "complete_case"}
@@ -438,6 +508,34 @@ def hypothesis_specs() -> list[dict[str, Any]]:
                         "variant": "", "estimator": "eligible_classes", "performance": "",
                         "predictor": "", "measure": "mean_diff"}}]
     return specs
+
+
+def family_level(run_est: pd.DataFrame, config: AnalysisConfig
+                 ) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
+    """Dataset and family hierarchy and the family-level inference of every estimand."""
+    index = hypothesis_index()
+    h = hierarchy(run_est, SPEC_KEYS, "value", correlation=True, clip=config.fisher_clip)
+    for t in h.values():  # Fisher z applies to correlations only
+        t.loc[t["analysis"].isin(NON_CORRELATION), "fisher"] = np.nan
+    inf_rows = []
+    for gkey, g in h["families"].groupby(SPEC_KEYS, sort=True):
+        spec = dict(zip(SPEC_KEYS, gkey, strict=True))
+        seed = derive_seed(config.boot_seed, "family-bootstrap", json.dumps(spec,
+                                                                           sort_keys=True))
+        res = family_inference(g, "mean", config.n_boot, seed, config.boot_level,
+                               config.min_families)
+        res["leave_one_family_out"] = json.dumps(res["leave_one_family_out"])
+        res["by_origin"] = json.dumps(res["by_origin"])
+        fis = family_inference(g, "fisher", 0, seed, config.boot_level, config.min_families)
+        res["fisher_mean"] = fis["mean"]
+        res["mean_complete_runs"] = float(g["mean_complete_runs"].mean()) if \
+            np.isfinite(g["mean_complete_runs"]).any() else np.nan
+        cr = family_inference(g.assign(mean=g["mean_complete_runs"]), "mean", 0, seed,
+                              config.boot_level, config.min_families)
+        res["complete_runs_sign_test_p"] = cr["sign_test_p"]
+        res["complete_runs_n_families"] = cr["n_families_defined"]
+        inf_rows.append({**spec, **res, **classify(spec, index, SPEC_KEYS)})
+    return h, pd.DataFrame(inf_rows)
 
 
 def hypothesis_index() -> dict[tuple, tuple[str, str]]:
@@ -688,7 +786,7 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
         for name, fname in STREAMED.items():
             stream_concat([d / f"{name}.parquet" for d in dirs], out / f"{fname}.parquet",
                           chunk, extra=prov, metadata=meta)
-        comparisons = []
+        comparisons, local_comparisons = [], []
         index_of = {(m["run_id"], m["target"]): k for k, m in enumerate(run_meta)}
         for (run_id, target), k in index_of.items():
             if target == "probability" and (run_id, "logit") in index_of:
@@ -698,6 +796,10 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                       "labelled": {lab: run_meta[k]["labelled"][lab] for lab in LABELS}}
                 comparisons.append(_target_comparison(lg, pr, run_id,
                                                       config.min_instances_state))
+                ev = _eval_inputs(store, run_meta[k]["evaluation_id"])
+                local_comparisons.append(_target_comparison_local(
+                    lg["instance"], pr["instance"], ev["instances"], run_id,
+                    pr["labelled"]["primary"], config))
         run_est = pd.concat([read_parquet(d / "runs.parquet") for d in dirs],
                             ignore_index=True).merge(units, on="dataset_key", how="left",
                                                      validate="many_to_one")
@@ -713,33 +815,13 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
         cls = pd.DataFrame([classify(dict(zip(SPEC_KEYS, k, strict=True)), index, SPEC_KEYS)
                             for k in run_est[SPEC_KEYS].itertuples(index=False, name=None)])
         run_est = pd.concat([run_est.reset_index(drop=True), cls], axis=1)
-        h = hierarchy(run_est, SPEC_KEYS, "value",
-                      correlation=True, clip=config.fisher_clip)
-        for t in h.values():  # Fisher z applies to correlations only
-            t.loc[t["analysis"].isin(NON_CORRELATION), "fisher"] = np.nan
-        inf_rows = []
-        for gkey, g in h["families"].groupby(SPEC_KEYS, sort=True):
-            spec = dict(zip(SPEC_KEYS, gkey, strict=True))
-            seed = derive_seed(config.boot_seed, "family-bootstrap", json.dumps(spec,
-                                                                               sort_keys=True))
-            res = family_inference(g, "mean", config.n_boot, seed, config.boot_level,
-                                   config.min_families)
-            res["leave_one_family_out"] = json.dumps(res["leave_one_family_out"])
-            res["by_origin"] = json.dumps(res["by_origin"])
-            fis = family_inference(g, "fisher", 0, seed, config.boot_level,
-                                   config.min_families)
-            res["fisher_mean"] = fis["mean"]
-            res["mean_complete_runs"] = float(g["mean_complete_runs"].mean()) if \
-                np.isfinite(g["mean_complete_runs"]).any() else np.nan
-            cr = family_inference(g.assign(mean=g["mean_complete_runs"]), "mean", 0, seed,
-                                  config.boot_level, config.min_families)
-            res["complete_runs_sign_test_p"] = cr["sign_test_p"]
-            res["complete_runs_n_families"] = cr["n_families_defined"]
-            inf_rows.append({**spec, **res, **classify(spec, index, SPEC_KEYS)})
-        inference = pd.DataFrame(inf_rows)
+        h, inference = family_level(run_est, config)
         hyp = hypotheses_table(inference, config, complete)
         comparison = pd.concat(comparisons, ignore_index=True) if comparisons else pd.DataFrame()
+        local_cmp = (pd.concat(local_comparisons, ignore_index=True) if local_comparisons
+                     else pd.DataFrame())
         files = {"run_estimates": run_est, "target_comparison": comparison,
+                 "target_comparison_local": local_cmp,
                  "dataset_estimates": h["datasets"], "family_estimates": h["families"],
                  "family_inference": inference, "hypotheses": hyp}
         for name, df in files.items():

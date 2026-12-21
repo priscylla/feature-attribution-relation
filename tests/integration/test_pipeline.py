@@ -532,7 +532,7 @@ def test_partial_analysis_is_labelled_everywhere(exp, tmp_path):
               allow_partial=True)
     s = ArtifactStore(part)
     names = [f.stem for f in s.path(ANALYSIS_STAGE, rep.analysis_id).glob("*.parquet")]
-    assert len(names) == 15
+    assert len(names) == 16  # v6: + target_comparison_local
     for name in names:
         t = load_analysis_table(s, rep.analysis_id, name)
         assert set(NEW_COLUMNS["*"]) <= set(t.columns), name
@@ -669,29 +669,32 @@ def test_figures_manifest_verification_and_reproducible_exports(exp, tmp_path, m
     assert tiers.count("main") == 4 and tiers.count("supplementary") == 4
     assert all(v["values_verified"] > 0 for v in meta["figures"].values())
     assert meta["experiment_complete"] and "outcome-independent" in meta["selection_rule"]
+    assert meta["styles"] == ["development", "publication"]
     for name in meta["figures"]:
-        for ext in (".pdf", ".png", ".csv"):
-            assert (s.path("figures", fid) / f"{name}{ext}").stat().st_size > 0
+        for f in (f"{name}.pdf", f"{name}.png", f"{name}.publication.pdf",
+                  f"{name}.publication.png", f"{name}.csv"):
+            assert (s.path("figures", fid) / f).stat().st_size > 0
     # byte-reproducible export of the same figure twice
     inp = build.Inputs(s, exp["report"].analysis_id, meta["subset_size_ids"])
     outs = []
     for k in range(2):
-        fig, _, _ = build.m1_h1_forest(inp)
+        fig, _ = build.build_m1(inp)
         outs.append([p.read_bytes() for p in save(fig, tmp_path / f"m1_{k}")])
     assert outs[0] == outs[1]
     # source verification catches a value that differs from the analysis table
-    real = build._fresh
+    real = build.Inputs.fresh
 
-    def tampered(i, name):  # H1 is undefined here (8 checkpoints): alter a status instead
-        t = real(i, name)
+    def tampered(self, name):  # H1 is undefined here (8 checkpoints): alter a status
+        t = real(self, name)
         if name == "run_estimates":
             t = t.copy()
             t["status"] = t["status"] + " (altered)"
         return t
-    monkeypatch.setattr(build, "_fresh", tampered)
+    inp2 = build.Inputs(s, exp["report"].analysis_id, meta["subset_size_ids"])
+    _fig, src = build.build_m1(inp2)  # built from the true tables
+    monkeypatch.setattr(build.Inputs, "fresh", tampered)  # the re-read source differs
     with pytest.raises(build.SourceMismatch):
-        build.m1_h1_forest(build.Inputs(s, exp["report"].analysis_id,
-                                        meta["subset_size_ids"]))
+        build.verify_m1(inp2, src)
 
 
 def test_dataset_selection_is_outcome_independent(exp):

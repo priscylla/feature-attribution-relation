@@ -265,7 +265,9 @@ def test_stage_outputs_match_versions(built):
     for r in rows.itertuples():
         parts.append(_digest(load_agreements(store, r.agreement_id)))
         parts.append(_digest(load_vector_diagnostics(store, r.vector_diagnostics_ids[0])))
-    analysis = [_digest(load_analysis_table(store, aid, n)) for n in
+    # the analysis_id provenance column changes with every version bump: not content
+    analysis = [_digest(load_analysis_table(store, aid, n).drop(columns=["analysis_id"]))
+                for n in
                 ("state_agreement", "run_estimates", "hypotheses")]
     current = {"versions": [VD_STAGE_VERSION, AGR_STAGE_VERSION, ANALYSIS_STAGE_VERSION],
                "digest": content_hash(parts, length=None),
