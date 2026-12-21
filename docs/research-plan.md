@@ -59,6 +59,8 @@ Phase 1 builds and validates the framework and ends with a small reproducible pi
 
 **Phase 1 closed on 2026-12-21** ([completion report](phase1-report.md); [SAP implementation audit](sap-audit.md)). Phase 2 (benchmark configuration, F5; benchmark execution; E2–E6 designs) needs the lead's authorisation.
 
+**Phase 2 (experimental design and full-scale execution) started on 2026-12-21.** Step P2.0, the benchmark configuration and computational plan, is in [proposals/p2.0-benchmark-execution.md](proposals/p2.0-benchmark-execution.md), with the draft configuration `configs/benchmark/e1-e9.yaml`. It awaits the lead's approval; no experiment has been executed.
+
 | Milestone | Content | Status |
 |---|---|---|
 | M0 | Project setup, decision log, agent guidelines | Done |

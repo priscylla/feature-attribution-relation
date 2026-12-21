@@ -1,0 +1,86 @@
+# DRAFT (P2.0, 2026-12-21): production configuration for E1 and E9 on benchmark-v6.
+# Status: proposed, NOT approved for execution. Execution requires the project lead's
+# approval (docs/proposals/p2.0-benchmark-execution.md).
+#
+# Identical to the approved pilot configuration (configs/pilot/m3.yaml) except for:
+#   - data: the frozen benchmark-v6 manifest, all 19 datasets (15 families), instead of the
+#     three-dataset pilot data configuration;
+#   - seeds: 0-4 instead of 0-2;
+#   - name.
+# Every other setting (training, selection, evaluation, attribution, agreement, analysis,
+# subset size, figures) is the approved Phase 1 setting; the defaults not written here are
+# the approved values of ExperimentConfig (agreement k = 3, 5, 10; SAP v2.0 thresholds;
+# subset size; figures). Probability target at the four labelled checkpoints: pipeline
+# default targets (logit, probability).
+name: benchmark-v6-e1-e9
+manifest: configs/benchmark/benchmark-v6.yaml
+datasets:   # every benchmark-v6 entry, in manifest order
+  - openml-44       # spambase
+  - openml-1049     # pc4 (nasa-mdp)
+  - openml-1050     # pc3 (nasa-mdp)
+  - openml-1120     # MagicTelescope
+  - openml-1479     # hill-valley
+  - openml-1485     # madelon (d = 500)
+  - openml-1489     # phoneme
+  - openml-1494     # qsar-biodeg
+  - openml-1496     # ringnorm (delve-breiman)
+  - openml-1507     # twonorm (delve-breiman)
+  - openml-1510     # wdbc
+  - openml-1547     # autoUniv-au1-1000
+  - openml-23512    # higgs
+  - openml-45558    # Pulsar-Dataset-HTRU2
+  - openml-45566    # SantanderCustomerSatisfaction (d = 200, n = 200,000)
+  - openml-46298    # electrical grid stability
+  - openml-46951    # Pumpkin Seeds (koklu-cvs-morphology)
+  - uci-545         # Rice (koklu-cvs-morphology)
+  - uci-850         # Raisin (koklu-cvs-morphology)
+models:
+  - kind: logistic            # linear reference; analysed separately from the MLP
+  - kind: mlp
+    hidden: [128, 128]
+training:
+  optimizer: {kind: adamw, lr: 1.0e-3, weight_decay: 1.0e-4, betas: [0.9, 0.999], eps: 1.0e-8}
+  batch_size: 256             # effective: min(256, n_train)
+  max_steps: 10000            # confirmed by the project lead after the pilot
+  checkpoints: {kind: log, n_points: 30}   # step 0 + 29 log-spaced steps
+  dtype: float32
+  num_threads: 1
+seeds: [0, 1, 2, 3, 4]   # five independent training seeds (SAP v2.0 §1)
+# Checkpoint selection (ADR-011 amendment, approved): earliest post-initialisation
+# checkpoint within 0.001 (absolute) of the maximum validation ROC-AUC - a practical rule,
+# not statistical equivalence. The exact maximum-ROC-AUC checkpoint (reference) and the
+# minimum-validation-loss checkpoint (sensitivity analysis) are always recorded.
+selection: {metric: val_roc_auc, tolerance: 0.001, min_step: 1}
+# Evaluation (M4, ADR-012): test metrics come only from the `evaluations` stage and never
+# feed training or selection. Raw probabilities primary; temperature scaling = sensitivity.
+evaluation:
+  thresholds: [p0_5, val_balacc, train_prior]
+  ece_bins: 15
+  large_logit: 10.0
+  temperature_scaling: true
+  bootstrap_n: 2000
+  bootstrap_level: 0.95
+  bootstrap_seed: 0
+  min_subgroup: 30
+# Attribution (M5, ADR-013): ten methods, positive-class logit, shared background of 100
+# training instances, all 30 checkpoints (attribution_checkpoints: all), float64.
+attribution:
+  target: logit
+  precision: float64
+  background: {size: 100, source: train, sampling: uniform_without_replacement, seed: 0}
+  methods:
+    - {method: saliency}
+    - {method: input_x_gradient}
+    - {method: integrated_gradients, n_steps: 50, escalation_steps: [200, 1000], abs_tolerance: 1.0e-3, rel_tolerance: 0.01}
+    - {method: smoothgrad, noise_sd: 0.5, n_samples: 50}
+    - {method: gradient_shap, n_samples: 1000, noise_sd: 0.0}
+    - {method: deeplift, rule: rescale}
+    - {method: feature_ablation}
+    - {method: deep_shap}
+    - {method: kernel_shap, n_samples: null, sample_multiplier: 1, link: identity, l1_reg: false}
+    - {method: lime, n_samples: 5000, discretize_continuous: false, feature_selection: none, sample_around_instance: true, kernel_width_factor: 0.75, ridge_alpha: 1.0}
+  stability: {threshold: 0.95, checkpoint: primary, escalation_factor: 4, max_escalations: 2}
+  float64_tolerance: 1.0e-4
+  seed: 0
+# Attribution checkpoints, independent of the training schedule (M5: all 30).
+attribution_checkpoints: {kind: all}
