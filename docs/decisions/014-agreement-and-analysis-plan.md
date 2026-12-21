@@ -172,3 +172,37 @@ The project lead reviewed the pilot and requested implementation and reporting c
   - In the pilot, all 189 undefined run-level estimates come from 3 logistic spambase training runs (performance monotone in step).
   - The primary MLP FA@3 estimate is defined in all 9 runs.
 - **Retained artifacts:** every superseded artifact is kept in the store: vector diagnostics and agreements v1, and analyses v1 and v2.
+
+## Implementation addendum: matched-dataset comparison of k (2026-12-21)
+
+**Approval.** The lead confirmed that SAP v2.0 §3.1 and §9.4 already specify this sensitivity analysis, and approved its implementation before the benchmark. The SAP is unchanged (SHA-256 `241012b6…`).
+
+**Records:** code `1b0e3ac`; analyses v7 (`farel.analysis.k_matched`).
+
+**Population.**
+- The matched population is the planned datasets for which every configured k (agreement `ks`: 3, 5, 10) satisfies k < effective d.
+- It is derived from the agreement configuration and the effective feature counts recorded by the agreement stage.
+- The code checks that the k values agree across agreements, that d agrees within a dataset, and that the recorded k eligibility equals k < d.
+- Planned datasets without any run are excluded with a reason.
+- Benchmark-v6: 14 datasets in 12 families. Pilot: 2 datasets in 2 families (MagicTelescope excluded: k = 10 ≥ d = 10).
+
+**Estimands.** Every top-k specification for which the experiment has estimates at more than one k. All other specification keys are unchanged.
+
+**Aggregation.**
+- The dataset restriction is applied to the run-level estimates before aggregation.
+- Aggregation is the analysis' own hierarchy: run → dataset → family, arithmetic, equal family weights.
+- The existing rules for undefined estimates and partially defined units apply.
+
+**Reported.**
+- Planned, matched, defined and excluded datasets and families, with reasons.
+- Run counts.
+- Mean, median, SD, Fisher-z mean, and sign counts.
+- The contributing datasets, and any differences in them between k values caused by undefined estimates.
+- The all-eligible mean, for comparison.
+
+**Unchanged.** No tests or significance claims. The all-eligible analyses and FA@3 on all datasets (primary) are unchanged. The 16 pre-existing tables are identical to analyses v6 apart from `analysis_id`.
+
+**Validation (pilot).**
+- An independent pandas recomputation matches all 10,764 defined matched estimates exactly (maximum difference 0) and the pattern of undefined values.
+- MLP H1 matched means: FA@3 0.454696, FA@5 0.527478, FA@10 0.676741, equal to the lead's references.
+- Synthetic tests cover partially eligible families, unequal numbers of datasets per family, undefined and partially defined units, inconsistent inputs, partial experiments, and an empty population.

@@ -292,3 +292,26 @@ Tests require a clean audit for the pilot, for the benchmark-scale synthetic tab
 
 1. The choice of M4 layout, A or B, and of the x axis, symlog or linear.
 2. SAP §3.1 specifies a **matched-dataset comparison of k values** (the 14 datasets eligible for k = 3, 5 and 10). The analysis layer does not implement it yet. It is not part of S3, and it was not added here, because the lead excluded new analyses in this revision. Implementing it would be an analysis-stage version bump with no change to the SAP.
+
+## Amendment 3: final figure decisions and the k comparison table (2026-12-21)
+
+**Decisions** (lead, 2026-12-21):
+- **M4:** layout B (datasets as columns, H3a and H3b as rows).
+- **x axis:** the symmetric-log x axis is the default; the linear-axis alternative is preserved.
+- **Fonts and tools:** STIXGeneral is kept; no Poppler and no other system dependency.
+
+**Implementation:** code `1b0e3ac`; figures stage 6 and spec 6 (`figures-dbbde3ba3b84`, on analyses v7 `analysis-6f4d77e107dc`).
+
+**M4 axis.**
+- **Symlog parameters** (`farel.figures.build.SYMLOG`): base 10; linear for |x| ≤ 1 (`linthresh` = 1); linear region one decade wide (`linscale` = 1).
+- **Ticks:** 0 and signed powers of ten within the data range, thinned to at most 4 (layout B).
+- **Display only.** The transformation affects the display only. The plotted source data of the symlog default (`M4_rq3_local`) and of the linear alternative (`M4_rq3_local_linear`, tier "alternative: linear x axis") are identical; a test asserts this.
+- Layout A remains available as a builder option but is no longer rendered.
+
+**Table ST1.**
+- **Content:** the matched-dataset comparison of k (ADR-014 implementation addendum of 2026-12-21), for H1, H3a and H3b × FA, SA, RA, SRA × k = 3, 5, 10, with the all-eligible estimates alongside.
+- **Files:** CSV source data, Markdown and LaTeX (booktabs).
+- **Verification:** every reported quantity is checked against the analysis table. The matched population, its reasons and the counts are re-derived independently from the effective d of every planned dataset.
+- **Unchanged:** S3 is not redesigned.
+
+**Superseded and retained:** `figures-52b6a426b80c` (stage 5) and `analysis-d18497a6e25c` (v6).

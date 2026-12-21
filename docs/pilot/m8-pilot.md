@@ -182,3 +182,25 @@ The v3 package is kept as `m8-review-v3`.
 1. The audit covers text only. Overlap between annotations and data markers, such as the S4 count text, was checked visually.
 2. The captions in the manifest are drafts. The 1-inch caption allowance holds for captions of up to about 8 lines at 9 pt; the S2 and M4 captions are near that length and should be shortened for the paper.
 3. Benchmark-scale checks use synthetic tables, not benchmark results.
+
+## 10. Final decisions and the matched-dataset comparison of k (2026-12-21)
+
+**Provenance:**
+- code `1b0e3ac`;
+- `analysis-6f4d77e107dc` (analyses v7);
+- `figures-dbbde3ba3b84` (figures stage 6);
+- package `reports/generated/m8-review/` plus `m8-review.zip` (not versioned; v5 kept as `m8-review-v5`).
+
+| Check | Result |
+|---|---|
+| Matched population (pilot) | openml-1494 (d = 41) and openml-44 (d = 57) matched: 2 datasets, 2 families. openml-1120 (d = 10) excluded: k = 10 ≥ d = 10. |
+| Reference means (MLP, H1, FA, complete case) | Matched: FA@3 0.454696, FA@5 0.527478, FA@10 0.676741, equal to the lead's references. All-eligible, unchanged: 0.212052 (3 families), 0.340213 (3), 0.676741 (2). |
+| Independent recomputation (plain pandas, all 12,924 summary rows) | All 10,764 defined matched means equal (maximum difference 0.0); undefined pattern identical |
+| Non-defined rows | 1,284 "not computed", where a k has no run-level estimates among the matched datasets: correctness and the available-pairs and flag-excluded local estimands at the maximum-validation-ROC-AUC checkpoint (SAP audit, F1). 876 "undefined" (correct-vs-incorrect below 30/30). No contributing-dataset differences across k in the pilot. |
+| Existing estimates | All 16 pre-existing analysis tables identical to v6 apart from `analysis_id`; stage digests identical apart from the version; figure source data identical to figures v5 |
+| ST1 | 806 values verified (pilot); 14/19 datasets and 12/15 families at synthetic benchmark scale |
+| M4 | Layout B, symlog default and linear alternative; 6.75 × 4.0 in; layout audit clean |
+| Reproducibility | Analysis (21 files) and figures (49 files) rebuilt in two cloned stores (worker process; in-process with another hash seed): byte-identical, same IDs. Only the 2 affected tasks ran; a rerun executes 0 tasks; `store verify` passes all 1,674 artifacts. |
+| Frozen inputs | SAP SHA-256 `241012b6…` equals the freeze record (last change `b89611b`); benchmark-v6 SHA-256 `3c846400…` equals the pinned value (last change `0e400df`) |
+| Tests | 504 offline and 2 network tests pass; ruff clean |
+| Cost | Analysis and figures: 62 s, 1.6 GB peak |

@@ -1,7 +1,7 @@
 # Phase 1 completion report: framework and pilot (M0–M8)
 
-- **Status:** updated after the visual and reporting revision (ADR-016 amendment 2; figures v5). The technical implementation of M8, the matched-target correction and STIXGeneral are approved. **Phase 1 is not formally closed** until the lead gives final approval.
-- **Date:** 2026-12-20.
+- **Status:** final version for the lead's approval. Approved so far: M8's implementation, the matched-target correction, the visualisation and reporting corrections, M4 layout B with the symlog axis, and STIXGeneral. The SAP's matched-dataset comparison of k is implemented (analyses v7), and the [SAP implementation audit](sap-audit.md) is complete. **Phase 1 is not formally closed** until the lead approves.
+- **Date:** 2026-12-21.
 - **Scope:** RQ1–RQ3 (ADR-006). Experiments E1 and E9 implemented on the pilot; E2–E6 are designs only; E7 and E8 removed.
 
 ## 1. What Phase 1 delivered
@@ -16,7 +16,7 @@
 | M5 | Ten attribution methods (Captum, shap, lime); logit target primary, probability target as sensitivity; numerical checks | ADR-010, 013, pilot/m5 |
 | M6 | Agreement metrics (FA, SA, RA, SRA; Spearman, Kendall, cosine; exact tie expectations); **SAP v2.0 frozen** (`b89611b`); analysis stage | ADR-014, pilot/m6 |
 | M7 | Stage runner: dry run, waves, workers, shards, resumability, exit codes; streaming analysis; exact input keys; partial-experiment safeguards | ADR-015, pilot/m7-runner |
-| M8 | Conditional subset-size stability; scientific figures (four main, four supplementary; development and publication styles; publication layout audited to the ICML text area and ≥ 7 pt; S3 family coverage); matched probability-target comparison | ADR-016 (amendments 1–2), pilot/m8 |
+| M8 | Conditional subset-size stability; scientific figures (four main, four supplementary; development and publication styles; publication layout audited to the ICML text area and ≥ 7 pt; S3 family coverage; M4 layout B with symlog axis); matched probability-target comparison; matched-dataset comparison of k (SAP §3.1) with supplementary table ST1 | ADR-014 (implementation addendum), ADR-016 (amendments 1–3), pilot/m8 |
 
 ## 2. Frozen decisions
 
@@ -50,13 +50,15 @@
 - versions are bumped atomically whenever content changes, and superseded artifacts are retained.
 
 **Pilot results:**
-- every M6–M8 artifact is byte-identical across fresh stores, worker counts, orders, shards and interruption or resumption (M7 §9, M8 §8);
+- every M6–M8 artifact is byte-identical across fresh stores, worker counts, orders, shards and interruption or resumption (M7 §9, M8 §8–§10);
+- the final analysis (`analysis-6f4d77e107dc`, v7) and figures (`figures-dbbde3ba3b84`, v6) were rebuilt byte-identically in two cloned stores, reusing every upstream artifact;
+- the frozen SAP (SHA-256 `241012b6…`) and benchmark-v6 (`3c846400…`) are unchanged;
 - figure exports are byte-identical across processes;
 - attribution recomputation is byte-identical to M5.
 
 **Tests and integrity:**
-- 484 offline tests and 2 network tests pass;
-- `store verify` passes on all stages.
+- 504 offline tests and 2 network tests pass; ruff is clean;
+- `store verify` passes for all 1,674 artifacts.
 
 ## 4. Estimated benchmark resources (laptop-measured; extrapolated, not executed)
 
@@ -82,13 +84,25 @@ Execution under Slurm uses per-stage array jobs with `afterok` (template unteste
 6. **E2–E6** are designs only. H2 awaits E4, and its interim adjustment is reported as pending.
 7. **Publication fonts:** STIXGeneral with TrueType embedding (approved). Type 1 export would need a TeX installation.
 8. **Figure layout audit** covers text only; overlap between annotations and data markers is checked visually. Captions are drafts: the longest (S2, M4) are close to the 1-inch caption allowance.
-9. **SAP §3.1 matched-dataset comparison of k values** (14 datasets eligible for k = 3, 5 and 10) is not implemented in the analysis layer (see the decisions below).
+9. **SAP implementation audit** ([sap-audit.md](sap-audit.md)): 45 requirement rows.
+   - Implemented: 36.
+   - Partial: 2 (the degenerate-vector report has no automated test; correctness threshold sensitivity).
+   - Missing: 1 (probability-bin and temperature-scaling summaries).
+   - Deferred: 6 (E2–E6, H2, the benchmark configuration).
+   - Separately, F1: some sensitivity estimates at labelled checkpoints other than the primary depend on checkpoint coincidence. Nothing was changed; see the decisions below.
+10. **No benchmark experiment configuration** exists yet (Phase 2 prerequisite).
 
-## 6. Unresolved decisions for the lead
+## 6. Decisions for the lead
 
-1. **M4 layout:** A (datasets as rows; 7.45 in at benchmark scale) or B (datasets as columns, H3a and H3b as rows; 4.0 in). Also the x axis: symmetric-log (recommended; display only) or linear. The recommendation is B with the symmetric-log axis: compact, with the H3a and H3b rows aligned to the hypotheses.
-2. **Matched-dataset k comparison (SAP §3.1):** implement it in the analysis layer before the benchmark (an analysis-stage version bump, no SAP change), or record it as deferred.
-3. **pdffonts:** optionally install poppler with Homebrew to cross-check the in-repo font audit.
-4. **Phase 1 closure,** and authorisation of Phase 2:
+**From the SAP audit (none implemented; scientific implications in [sap-audit.md §3](sap-audit.md)):**
+1. **F1:** make the coverage of correctness, available-pairs and flag-excluded sensitivity estimates at non-primary labelled checkpoints uniform. It currently depends on whether the checkpoint coincides with the primary.
+2. **F2:** add the correctness threshold sensitivity (validation balanced-accuracy threshold, training prior), or record it as deferred.
+3. **F3:** add the probability-bin descriptive summaries and the temperature-scaling sensitivity for RQ3, or record them as deferred.
+4. **F4 and F7:** tests for the degenerate-vector report, and a family-level reason column. Both are routine engineering.
+
+**Phase decisions:**
+5. **Phase 1 closure.**
+6. **Phase 2 authorisation:**
+   - the benchmark experiment configuration (F5);
    - the full benchmark run (≈ 90 CPU-hours, dominated by attribution);
    - the designs of E2–E6, including E4 for H2.
