@@ -10,6 +10,7 @@ the figures' verifiers check genuinely consistent inputs.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import numpy as np
@@ -24,6 +25,10 @@ from farel.models.schedule import training_steps
 from farel.models.specs import TrainingCheckpointSchedule
 
 D = [5, 7, 7, 8, 10, 12, 12, 20, 20, 20, 28, 30, 37, 37, 41, 57, 100, 200, 500]
+# family structure of benchmark-v6 by position in D (three datasets share a family, two
+# families have two datasets, 12 are singletons): top-k eligibility (k < d) is then exactly
+# the benchmark's (k = 3: 19 datasets / 15 families; k = 5: 18 / 14; k = 10: 14 / 12)
+FAMILY_INDEX = [1, 2, 2, 3, 4, 5, 2, 6, 7, 7, 8, 9, 10, 10, 11, 12, 13, 14, 15]
 N_EVAL = [114, 180, 200, 211, 242, 292, 313, 500, 500, 500, 500, 500, 500, 500, 500, 500, 500,
           500, 500]
 STEPS = list(training_steps(TrainingCheckpointSchedule(), 10000))  # the real schedule
@@ -64,9 +69,7 @@ def synthetic_inputs(seed: int = 0, n_datasets: int = 19, n_families: int = 15,
                      max_datasets: int = 6) -> SyntheticInputs:
     rng = np.random.default_rng(seed)
     keys = [f"ds{i + 1:02d}" for i in range(n_datasets)]
-    # 4 families with two datasets, the rest with one: 19 datasets -> 15 families
-    fam_of = {k: f"family-{(i // 2) + 1:02d}" if i < 8 else f"family-{i - 3:02d}"
-              for i, k in enumerate(keys)}
+    fam_of = {k: f"family-{FAMILY_INDEX[i]:02d}" for i, k in enumerate(keys)}
     assert len(set(fam_of.values())) == n_families
     fams = sorted(set(fam_of.values()))
     fam_origin = {f: ("empirical", "artificial", "simulated")[i % 3] for i, f in enumerate(fams)}
@@ -93,7 +96,7 @@ def synthetic_inputs(seed: int = 0, n_datasets: int = 19, n_families: int = 15,
                                                                0, 1)})
                 n = 60
                 y = (np.arange(n) % 3 == 0).astype(int)
-                z = rng.normal(0, 3, n)
+                z = 3 * rng.standard_t(2, n)  # heavy tails: extreme logits
                 inst = pd.DataFrame({"_instance_id": np.arange(n), "step": primary, "y": y,
                                      "logit": z, "abs_logit": np.abs(z),
                                      "true_class_logit": np.where(y == 1, z, -z),
@@ -122,8 +125,9 @@ def synthetic_inputs(seed: int = 0, n_datasets: int = 19, n_families: int = 15,
                 for spec in specs:
                     spec = {**spec, "model": model}
                     key = tuple(spec[c] for c in SPEC_KEYS)
-                    if key in seen:
-                        continue
+                    k_of = re.search(r"_k(\d+)$", spec["metric"])
+                    if key in seen or (k_of and int(k_of.group(1)) >= d_of[k]):
+                        continue  # top-k metrics only when k < d (k_ineligible: no estimate)
                     seen.add(key)
                     v = float(np.clip(effect[k] + rng.normal(0, 0.25), -1, 1))
                     status = "ok"
@@ -191,7 +195,10 @@ def synthetic_inputs(seed: int = 0, n_datasets: int = 19, n_families: int = 15,
             "units": {"manifest": "synthetic",
                       "mapping": [{"dataset_key": k, "family": fam_of[k], "origin": origin[k]}
                                   for k in keys]},
-            "completeness": {"complete": True}}
+            "completeness": {"complete": True, "unit": ["dataset_key", "condition_id", "seed",
+                                                        "target"],
+                             "planned": [[r.dataset_key, r.model, int(r.seed), r.target]
+                                         for r in runs_df.itertuples()]}}
     subset, subset_ids = {}, {}
     grid = (50, 100, 200, 300, 400, 500)
     for r in runs_df[(runs_df.model == "mlp") & (runs_df.target == "logit")].itertuples():

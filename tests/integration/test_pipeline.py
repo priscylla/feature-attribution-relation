@@ -667,13 +667,23 @@ def test_figures_manifest_verification_and_reproducible_exports(exp, tmp_path, m
     meta = load_figures_meta(s, fid)
     tiers = [v["tier"] for v in meta["figures"].values()]
     assert tiers.count("main") == 4 and tiers.count("supplementary") == 4
+    assert tiers.count("review alternative") == 1  # M4 layout B
     assert all(v["values_verified"] > 0 for v in meta["figures"].values())
     assert meta["experiment_complete"] and "outcome-independent" in meta["selection_rule"]
     assert meta["styles"] == ["development", "publication"]
-    for name in meta["figures"]:
-        for f in (f"{name}.pdf", f"{name}.png", f"{name}.publication.pdf",
-                  f"{name}.publication.png", f"{name}.csv"):
+    for name, e in meta["figures"].items():
+        files = [*e["files_development"], *e["files_publication"], f"{name}.csv"]
+        assert len(files) == 4 * e["pages"] + 1
+        for f in files:
             assert (s.path("figures", fid) / f).stat().st_size > 0
+        for a in e["layout_publication"]:  # fits the text area; >= 7 pt; no layout faults
+            assert a["fits_text_area"] and a["min_font_pt"] >= 7, (name, a)
+            assert not (a["small_text_pt"] or a["clipped"] or a["overlapping"]
+                        or a["low_contrast"]), (name, a)
+    s3 = pd.read_csv(s.path("figures", fid) / "S3_sap_sensitivity.csv")
+    o = s3[s3.level == "overall"]
+    assert (o.n_families_defined <= o.n_families_eligible).all()
+    assert (o.n_families_eligible <= o.n_families_planned).all()
     # byte-reproducible export of the same figure twice
     inp = build.Inputs(s, exp["report"].analysis_id, meta["subset_size_ids"])
     outs = []

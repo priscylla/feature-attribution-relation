@@ -3,9 +3,11 @@
 ``figures/<id>`` (parents: the analysis and the subset-size artifacts):
     <name>.pdf, <name>.png                 development style (review)
     <name>.publication.pdf/.png            publication style
+    <name>_p<i>[.publication].pdf/.png     pages of a figure split over several pages (S1)
     <name>.csv                             source data, verified against the source tables
-    figures.json                           manifest: tier, captions, values verified, font
-                                           audit, selection rule, status, provenance
+    figures.json                           manifest: tier, captions, files, values verified,
+                                           font and layout audits, selection rule, status,
+                                           provenance
 """
 
 from __future__ import annotations
@@ -19,7 +21,16 @@ import matplotlib
 from farel.analysis.protocol import protocol_record
 from farel.figures.build import FIGURES, Inputs
 from farel.figures.specs import FigureConfig
-from farel.figures.style import MODES, STYLE_VERSION, pdf_fonts, save, set_mode, stamp
+from farel.figures.style import (
+    MODES,
+    STYLE_VERSION,
+    audit,
+    freeze_layout,
+    pdf_fonts,
+    save,
+    set_mode,
+    stamp,
+)
 from farel.ids import make_id
 from farel.storage import ArtifactStore, read_json, write_json
 
@@ -27,8 +38,14 @@ from farel.storage import ArtifactStore, read_json, write_json
 #    families, complete source verification, publication style (M8 review)
 # 3: layout snapped to a fixed grid and frozen before export (cross-process byte identity);
 #    S4 legend inside the first panel
-FIG_STAGE, FIG_STAGE_VERSION = "figures", 3
-FIGURE_SPEC_VERSION = 3
+# 4: publication layout within the ICML text area, >= 7 pt type, layout audit; M1-M4 and
+#    S1-S4 revisions after the visual review (ADR-016 amendment 2); M4 layout B as a review
+#    alternative; S1 paged; S3 family coverage
+# 5: S3 planned families from the experiment's planned units (v4 counted the units
+#    mapping, i.e. the benchmark's 15 families, in the pilot); x labels clear of the status
+#    line (v4 artifact superseded, retained)
+FIG_STAGE, FIG_STAGE_VERSION = "figures", 5
+FIGURE_SPEC_VERSION = 5
 SELECTION_RULE = ("datasets: all if <= max_datasets, else the 0/25/50/75/100th percentiles of "
                   "the input dimension d (positions rounded half up), ordered by d; runs: "
                   "every seed of the primary model drawn, seed min(seeds) highlighted "
@@ -45,22 +62,34 @@ def figures_id_for(analysis_id: str, subset_ids: list[str], config: FigureConfig
 
 def render_all(inp: Inputs, out: Path, status: str, watermark: str | None,
                provenance: str) -> dict[str, Any]:
-    """Build, verify and export every figure in both styles; returns the manifest."""
+    """Build, verify, audit and export every figure in both styles; returns the manifest."""
     manifest = {}
     for name, (tier, build, verify) in FIGURES.items():
         entry: dict[str, Any] = {"tier": tier}
         for m in MODES:
             set_mode(m)
-            fig, src = build(inp)
-            entry.setdefault("title", getattr(fig, "farel_title", ""))
-            entry.setdefault("caption", getattr(fig, "farel_note", ""))
-            stamp(fig, status, watermark)
-            base = out / (name if m == "development" else f"{name}.publication")
-            pdf, _ = save(fig, base, subject=f"{name} | {provenance}")
-            fonts = pdf_fonts(pdf)
-            entry[f"fonts_{m}"] = sorted({f"{f['name']} ({f['subtype']}, "
-                                          f"{'embedded' if f['embedded'] else 'NOT embedded'})"
-                                          for f in fonts})
+            figs, src = build(inp)
+            figs = figs if isinstance(figs, list) else [figs]
+            entry.setdefault("title", getattr(figs[0], "farel_title", ""))
+            entry.setdefault("caption", getattr(figs[0], "farel_note", ""))
+            entry["pages"] = len(figs)
+            fonts, files, audits = set(), [], []
+            for i, fig in enumerate(figs):
+                stamp(fig, status, watermark)
+                stem = name if len(figs) == 1 else f"{name}_p{i + 1}"
+                base = out / (stem if m == "development" else f"{stem}.publication")
+                freeze_layout(fig)
+                a = audit(fig)
+                audits.append(a if m == "publication" else
+                              {k: a[k] for k in ("width_in", "height_in")})
+                pdf, png = save(fig, base, subject=f"{name} | {provenance}")
+                files += [pdf.name, png.name]
+                fonts |= {f"{f['name']} ({f['subtype']}, "
+                          f"{'embedded' if f['embedded'] else 'NOT embedded'})"
+                          for f in pdf_fonts(pdf)}
+            entry[f"fonts_{m}"] = sorted(fonts)
+            entry[f"files_{m}"] = files
+            entry[f"layout_{m}"] = audits
             if m == "development":
                 entry["values_verified"] = int(verify(inp, src))
                 entry["source_rows"] = len(src)
