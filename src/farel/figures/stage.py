@@ -25,8 +25,10 @@ from farel.storage import ArtifactStore, read_json, write_json
 
 # 2: matched probability-target comparison (S4), palette rules, aggregates over all
 #    families, complete source verification, publication style (M8 review)
-FIG_STAGE, FIG_STAGE_VERSION = "figures", 2
-FIGURE_SPEC_VERSION = 2
+# 3: layout snapped to a fixed grid and frozen before export (cross-process byte identity);
+#    S4 legend inside the first panel
+FIG_STAGE, FIG_STAGE_VERSION = "figures", 3
+FIGURE_SPEC_VERSION = 3
 SELECTION_RULE = ("datasets: all if <= max_datasets, else the 0/25/50/75/100th percentiles of "
                   "the input dimension d (positions rounded half up), ordered by d; runs: "
                   "every seed of the primary model drawn, seed min(seeds) highlighted "

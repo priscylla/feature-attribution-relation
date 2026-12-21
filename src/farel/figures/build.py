@@ -914,7 +914,8 @@ def build_s4(inp: Inputs):
         if p == 0:
             ax.set_ylabel("probability target")
         axis_title(ax, title, fontsize=fs(6))
-    fig.legend(loc="outside upper center", ncol=2, fontsize=fs(5.5))
+    fig.axes[0].legend(loc="lower right", fontsize=fs(5), handletextpad=0.1,
+                       borderaxespad=0.2)
     fig_title(fig, "S4  SAP §9.4 sensitivity: probability target (labelled checkpoints "
               "only; not H1)")
     note(fig, "Both targets on identical instances (intersection of eligible instances; "

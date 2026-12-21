@@ -156,3 +156,28 @@ def test_exports_are_byte_reproducible(syn, tmp_path, mode):
         assert outs[0] == outs[1]
     finally:
         set_mode("development")
+
+
+def test_exports_identical_across_processes(tmp_path):
+    """The constrained-layout solver can differ in the last bits between processes; the
+    snapped, frozen layout makes exports identical (three fresh interpreters)."""
+    import subprocess
+    import sys
+
+    code = ("import sys; from pathlib import Path; "
+            "from farel.figures.synthetic import synthetic_inputs, STATUS; "
+            "from farel.figures import build; "
+            "from farel.figures.style import set_mode, save, stamp; "
+            "inp = synthetic_inputs(n_boot=0); "
+            "[(set_mode(m), (lambda f: (stamp(f[0], STATUS, 'SYNTHETIC EXAMPLE'), "
+            "save(f[0], Path(sys.argv[1]) / f'{n}.{m}')))(b(inp))) "
+            "for m in ('development', 'publication') "
+            "for n, (_, b, _v) in build.FIGURES.items() if n in ('M4_rq3_local', "
+            "'S4_probability_target', 'M1_h1_forest')]")
+    outs = []
+    for k in range(3):
+        d = tmp_path / f"p{k}"
+        d.mkdir()
+        subprocess.run([sys.executable, "-c", code, str(d)], check=True)
+        outs.append({p.name: p.read_bytes() for p in sorted(d.iterdir())})
+    assert len(outs[0]) == 12 and outs[0] == outs[1] == outs[2]

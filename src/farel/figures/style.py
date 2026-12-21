@@ -28,7 +28,7 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 
-STYLE_VERSION = 2
+STYLE_VERSION = 3  # 3: frozen, grid-snapped layout at export
 ONE_COLUMN, TWO_COLUMNS = 3.25, 6.75  # inches (ICML)
 OKABE_ITO = {"black": "#000000", "orange": "#E69F00", "sky": "#56B4E9", "green": "#009E73",
              "yellow": "#F0E442", "blue": "#0072B2", "vermillion": "#D55E00",
@@ -123,12 +123,41 @@ def stamp(fig: plt.Figure, status: str, watermark: str | None = None) -> None:
                  color="#D55E00", alpha=0.16, rotation=25)
 
 
+LAYOUT_GRID = 1e-4  # figure fraction (0.2 px at 300 dpi on a 6.75 in figure)
+
+
+def _freeze_layout(fig: plt.Figure) -> None:
+    """Run constrained layout once, snap every axes (and the suptitle) to a fixed grid and
+    freeze the layout.
+
+    The constrained-layout solver (kiwisolver) can return positions that differ in the last
+    bits between processes (memory-address-dependent ordering), which was observed as rare
+    byte differences between otherwise identical exports. Snapping to ``LAYOUT_GRID`` removes
+    that noise; exports then depend only on the figure.
+    """
+    if fig.get_layout_engine() is None:
+        return
+    fig.draw_without_rendering()
+
+    def snap(v: float) -> float:
+        return round(round(v / LAYOUT_GRID) * LAYOUT_GRID, 6)
+
+    positions = [(ax, ax.get_position()) for ax in fig.axes]
+    title = fig._suptitle.get_position() if fig._suptitle is not None else None
+    fig.set_layout_engine("none")
+    for ax, pos in positions:
+        ax.set_position([snap(pos.x0), snap(pos.y0), snap(pos.width), snap(pos.height)])
+    if title is not None:
+        fig._suptitle.set_position((snap(title[0]), snap(title[1])))
+
+
 def save(fig: plt.Figure, base: Path, subject: str = "") -> list[Path]:
     """``base``.pdf and ``base``.png, deterministic; provenance in the PDF metadata."""
     pdf, png = base.parent / f"{base.name}.pdf", base.parent / f"{base.name}.png"
     meta = dict(PDF_METADATA)
     if subject:
         meta["Subject"] = subject
+    _freeze_layout(fig)
     fig.savefig(pdf, format="pdf", metadata=meta)
     fig.savefig(png, format="png", dpi=300, metadata=PNG_METADATA)
     plt.close(fig)
