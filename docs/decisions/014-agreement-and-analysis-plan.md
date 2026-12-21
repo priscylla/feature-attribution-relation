@@ -206,3 +206,7 @@ The project lead reviewed the pilot and requested implementation and reporting c
 - An independent pandas recomputation matches all 10,764 defined matched estimates exactly (maximum difference 0) and the pattern of undefined values.
 - MLP H1 matched means: FA@3 0.454696, FA@5 0.527478, FA@10 0.676741, equal to the lead's references.
 - Synthetic tests cover partially eligible families, unequal numbers of datasets per family, undefined and partially defined units, inconsistent inputs, partial experiments, and an empty population.
+
+## Implementation addendum: Phase 1 closure corrections (2026-12-21)
+
+The SAP audit findings F1–F4 and F7 were implemented under [ADR-017](017-phase1-closure-corrections.md): uniform labelled-checkpoint sensitivities, correctness thresholds, probability-bin summaries with the lead's fixed bins, degenerate-vector report tests, and family-level reasons. These implement analyses that SAP v2.0 already specifies; the SAP itself is unchanged.

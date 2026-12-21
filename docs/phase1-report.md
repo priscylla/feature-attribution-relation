@@ -1,8 +1,9 @@
 # Phase 1 completion report: framework and pilot (M0–M8)
 
-- **Status:** final version for the lead's approval. Approved so far: M8's implementation, the matched-target correction, the visualisation and reporting corrections, M4 layout B with the symlog axis, and STIXGeneral. The SAP's matched-dataset comparison of k is implemented (analyses v7), and the [SAP implementation audit](sap-audit.md) is complete. **Phase 1 is not formally closed** until the lead approves.
-- **Date:** 2026-12-21.
-- **Scope:** RQ1–RQ3 (ADR-006). Experiments E1 and E9 implemented on the pilot; E2–E6 are designs only; E7 and E8 removed.
+- **Status: Phase 1 closed on 2026-12-21.** The project lead authorised closure once the approved corrections (SAP audit findings F1–F4 and F7, ADR-017) were implemented and validated, provided no further consequential methodological decision arose. Both conditions are met (§3, §7).
+- **Approved in Phase 1:** every milestone below; the matched-target and matched-dataset-k analyses; supplementary table ST1; M4 layout B with the symlog axis; STIXGeneral.
+- **Phase 2 has not started**, and the full benchmark has not been executed.
+- **Scope:** RQ1–RQ3 (ADR-006). E1 and E9 are implemented and pilot-validated. E2–E6 are designs only. E7 and E8 were removed.
 
 ## 1. What Phase 1 delivered
 
@@ -10,99 +11,152 @@
 |---|---|---|
 | M0 | Project setup, decision log, collaboration rules | ADR-005, AGENTS.md |
 | M1 | Typed configuration; content-addressed artifact store (atomic writes, SHA-256 manifests, stage versions); seeding | ADR-001, ADR-009 |
-| M2 | Data layer and the **frozen benchmark-v6**: 19 datasets in 15 families; explanation subsets: nested prefixes, N = 500 | ADR-002–004, 007, 008 |
+| M2 | Data layer and the **frozen benchmark-v6**: 19 datasets in 15 families; explanation subsets as nested prefixes, N = 500 | ADR-002–004, 007, 008 |
 | M3 | Logistic regression (reference) and ReLU MLP; 10,000 steps; 30 log-spaced checkpoints; tolerance-based selection | ADR-011, pilot/m3 |
-| M4 | Evaluation: full-test ROC-AUC primary; instance quantities (confidence, true-class probability, correctness) | ADR-012, pilot/m4 |
+| M4 | Evaluation: full-test ROC-AUC primary; instance quantities; thresholds; temperature scaling | ADR-012, pilot/m4 |
 | M5 | Ten attribution methods (Captum, shap, lime); logit target primary, probability target as sensitivity; numerical checks | ADR-010, 013, pilot/m5 |
 | M6 | Agreement metrics (FA, SA, RA, SRA; Spearman, Kendall, cosine; exact tie expectations); **SAP v2.0 frozen** (`b89611b`); analysis stage | ADR-014, pilot/m6 |
 | M7 | Stage runner: dry run, waves, workers, shards, resumability, exit codes; streaming analysis; exact input keys; partial-experiment safeguards | ADR-015, pilot/m7-runner |
-| M8 | Conditional subset-size stability; scientific figures (four main, four supplementary; development and publication styles; publication layout audited to the ICML text area and ≥ 7 pt; S3 family coverage; M4 layout B with symlog axis); matched probability-target comparison; matched-dataset comparison of k (SAP §3.1) with supplementary table ST1 | ADR-014 (implementation addendum), ADR-016 (amendments 1–3), pilot/m8 |
+| M8 | Subset-size stability (conditional); scientific figures (four main, four supplementary; development and publication styles; publication layout audited); matched probability-target comparison; matched-dataset comparison of k with table ST1 | ADR-016 (amendments 1–3), ADR-014 addenda, pilot/m8 §1–§10 |
+| Closure | SAP implementation audit: uniform labelled-checkpoint sensitivities, correctness thresholds, probability-bin summaries, degenerate-vector report tests, family-level reasons | [sap-audit.md](sap-audit.md), ADR-017, pilot/m8 §11 |
+
+**Final pilot artifacts:**
+- `analysis-ad2f024ebe2e` (analysis_runs v3, analyses v8);
+- `figures-e45eec9acc88` (figures stage 6).
+
+Superseded artifacts are all retained.
 
 ## 2. Frozen decisions
 
-**Benchmark:** benchmark-v6 (19 datasets, 15 families).
+**Benchmark:** benchmark-v6 (19 datasets, 15 families; SHA-256 `3c846400…`).
 
 **Explanation subset:** N = 500 (or the full test set when smaller), with nested stratified prefixes.
 
 **Models and training:**
-- MLP (primary) and logistic regression (exploratory reference);
+- MLP (confirmatory) and logistic regression (exploratory reference);
 - 10,000 steps, 30 checkpoints;
 - selection: the earliest checkpoint within 0.001 of the maximum validation ROC-AUC.
 
 **Attribution:**
-- **methods:** Saliency, SmoothGrad, Input × Gradient, Integrated Gradients, DeepLIFT, GradientSHAP, DeepSHAP, KernelSHAP, Feature Ablation, LIME;
-- **targets:** logit (primary); probability at the labelled checkpoints (sensitivity);
-- the budgets and the IG escalation are fixed.
+- **methods:** ten (Saliency, SmoothGrad, Input × Gradient, IG, DeepLIFT, GradientSHAP, DeepSHAP, KernelSHAP, Feature Ablation, LIME);
+- **targets:** logit (primary); probability at the four labelled checkpoints (sensitivity);
+- budgets and the IG escalation are fixed.
 
-**SAP v2.0** (frozen; SHA-256 recorded and guarded):
-- **metrics:** FA@3 primary; SA, RA, SRA secondary; k = 5, 10 as sensitivity;
+**SAP v2.0** (frozen; SHA-256 `241012b6…`, guarded by a test):
+- **metrics:** FA@3 primary; SA, RA, SRA secondary; k = 5 and 10 as sensitivity, with the matched-dataset comparison on the datasets eligible for every k;
 - **aggregation:** 45-pair mean, complete case;
-- **hypotheses:** H1 (within training), H2 (between models, with E4), H3a and H3b (local), on the MLP and the logit target;
-- **inference:** exact sign test across families (at least 6), Holm over four hypotheses, BY within secondary families (BH as sensitivity);
-- **classes:** §9.4 classes as confirmed (unlisted combinations exploratory; levels descriptive).
+- **hierarchy:** run → dataset → family, arithmetic, with equal family weights;
+- **hypotheses:** H1 (within training), H2 (between models, with E4), H3a and H3b (local), on the MLP with the logit target;
+- **inference:** exact sign test across families (≥ 6); Holm with m = 4; BY within the secondary families (BH as sensitivity);
+- **classes:** SAP §9.4.
+
+**Approved implementation decisions** (ADR-016, ADR-017):
+- **figures:** M1–M4 main and S1–S4 supplementary; M4 layout B with the symlog x axis (display only; linear alternative kept); STIXGeneral, embedded TrueType;
+- **probability bins:** confidence [0.5, 1.0]; true-class and positive-class probability [0, 1.0]; width 0.1; left-closed, with 1.0 in the final bin;
+- **calibration:** raw probabilities primary; validation temperature scaling as a descriptive sensitivity;
+- **correctness thresholds:** 0.5 primary; the validation balanced-accuracy threshold and the training prior as sensitivities.
 
 **Subset-size evaluation:** conditional subsampling stability only; it cannot show that N = 500 is sufficient.
 
-## 3. Reproducibility
+## 3. Final validation (2026-12-21)
 
-**Identity and versioning:**
-- every artifact is content-addressed, with SHA-256 manifests and stage versions;
-- versions are bumped atomically whenever content changes, and superseded artifacts are retained.
+**Tests:** 542 offline and 2 network tests pass; ruff is clean.
 
-**Pilot results:**
-- every M6–M8 artifact is byte-identical across fresh stores, worker counts, orders, shards and interruption or resumption (M7 §9, M8 §8–§10);
-- the final analysis (`analysis-6f4d77e107dc`, v7) and figures (`figures-dbbde3ba3b84`, v6) were rebuilt byte-identically in two cloned stores, reusing every upstream artifact;
-- the frozen SAP (SHA-256 `241012b6…`) and benchmark-v6 (`3c846400…`) are unchanged;
-- figure exports are byte-identical across processes;
-- attribution recomputation is byte-identical to M5.
+**Integrity:** `store verify` passes all 1,730 artifacts.
 
-**Tests and integrity:**
-- 504 offline tests and 2 network tests pass; ruff is clean;
-- `store verify` passes for all 1,674 artifacts.
+**Unchanged estimates:**
+- Every pre-existing run-level estimate is identical to analyses v7, including every primary, confirmatory and secondary estimate and the hypotheses table.
+- Figure source data, ST1 and the subset-size content are identical apart from provenance IDs.
 
-## 4. Estimated benchmark resources (laptop-measured; extrapolated, not executed)
+**Validation of new calculations:** independent SciPy and pandas recomputations from the stored inputs, all exact:
+- 100 F1 local estimates (maximum difference 9 × 10⁻¹⁷);
+- 100 F2 correctness contrasts;
+- 2,500 F3 bins and 800 aggregated bin summaries;
+- 15,408 matched-k estimates.
+
+**Your reference values:** the matched-k references (H1 FA@3, FA@5, FA@10: 0.454696, 0.527478, 0.676741) are reproduced.
+
+**Coverage (F1):**
+- None of the 36,288 expected labelled-checkpoint estimands is uncomputed.
+- The 1,284 previously uncomputed matched-k rows are now 1,080 defined and 204 undefined (30/30 rule).
+
+**Reproducibility and caching:**
+- All 56 new artifacts are byte-identical across three stores (1 worker; 4 workers; in-process with another hash seed).
+- Only dependent tasks were recomputed, and a rerun executes nothing.
+
+**Frozen inputs:** the SAP and benchmark-v6 hashes are unchanged.
+
+## 4. Changes to sensitivity estimates caused by F1
+
+**What changed.** 3,756 family-level sensitivity summaries changed: correctness, available-pairs and flag-exclusion estimands at the minimum-validation-loss and maximum-validation-ROC-AUC checkpoints. None is confirmatory or secondary.
+
+**Why.** These summaries previously contained only the runs whose labelled step coincided with the primary one.
+
+**How much.**
+- The number of defined families rose from 1 to 3 in 900 specifications.
+- The median absolute change in the family-level mean is 0.020 (maximum 0.93).
+- The sign changed in 499.
+
+The v7 summaries for these specifications should not be used. All values are pilot values: descriptive and never inferential.
+
+## 5. Estimated benchmark resources (laptop-measured; extrapolated, not executed)
 
 | Stage | CPU | Storage |
 |---|---|---|
 | Training, 190 runs | ≈ 6 CPU-minutes | ≈ 1 GB |
-| Evaluation | ≈ 0.7 CPU-hour | ≈ 0.2 GB |
+| Evaluation | ≈ 0.7 CPU-hours | ≈ 0.2 GB |
 | Attribution, logit target | ≈ 78 CPU-hours (plausible 44–98); KernelSHAP ≈ 3.5 GB per process at d = 500 | ≈ 14–16 GB |
 | Attribution, probability target (labelled checkpoints) | ≈ 6 CPU-hours | included above |
 | Vector diagnostics and agreements | ≈ 1.5–2 CPU-hours | ≈ 2.7 GB |
-| Analysis, subset size, figures | ≈ 1 CPU-hour | < 1 GB |
+| Per-run analyses, analysis, subset size, figures | ≈ 1.5–2 CPU-hours | < 1 GB |
 | **Total** | **≈ 90 CPU-hours (plausible 55–110)** | **≈ 20 GB** |
 
-Execution under Slurm uses per-stage array jobs with `afterok` (template untested on a cluster).
+On the pilot, the 36 per-run analyses took 37 s in total and the combined analysis 126 s. The combined analysis grows roughly linearly with the number of run-level estimates, about tenfold at benchmark scale.
 
-## 5. Remaining limitations
+## 6. Outstanding limitations
 
-1. **Pilot only:** 3 families, so every family-level test is untestable by design; pilot outputs are descriptive and never inferential.
-2. **Cost estimates** are extrapolated beyond the pilot's d = 10–57 and hardware.
-3. **Slurm** submission is a template and has not been tested on a cluster.
-4. **Correctness comparisons** (≥ 30 and ≥ 30 per class) are rarely eligible in the pilot. Low coverage is expected at the benchmark too, and it is reported, not relaxed.
-5. **Subset-size stability** is conditional on the existing subset.
-6. **E2–E6** are designs only. H2 awaits E4, and its interim adjustment is reported as pending.
-7. **Publication fonts:** STIXGeneral with TrueType embedding (approved). Type 1 export would need a TeX installation.
-8. **Figure layout audit** covers text only; overlap between annotations and data markers is checked visually. Captions are drafts: the longest (S2, M4) are close to the 1-inch caption allowance.
-9. **SAP implementation audit** ([sap-audit.md](sap-audit.md)): 45 requirement rows.
-   - Implemented: 36.
-   - Partial: 2 (the degenerate-vector report has no automated test; correctness threshold sensitivity).
-   - Missing: 1 (probability-bin and temperature-scaling summaries).
-   - Deferred: 6 (E2–E6, H2, the benchmark configuration).
-   - Separately, F1: some sensitivity estimates at labelled checkpoints other than the primary depend on checkpoint coincidence. Nothing was changed; see the decisions below.
-10. **No benchmark experiment configuration** exists yet (Phase 2 prerequisite).
+1. **Pilot only.** With 3 families, every family-level test is untestable by design; pilot outputs are descriptive and never inferential.
+2. **Benchmark experiment configuration (F5).** It does not exist yet: 19 datasets × 2 models × 5 seeds, with the probability target and subset-size runs. It is deferred, as approved, to the beginning of Phase 2, before any benchmark execution.
+3. **Deferred designs (F6).** E2–E6 are designs only. H2 and S2 await E4, so the final Holm adjustment is pending; the E2/E3/E5 hypothesis families and the mixed-effects models are deferred.
+4. **Cost estimates** are extrapolated beyond the pilot's d = 10–57 and hardware.
+5. **Slurm** submission is a template that has not been tested on a cluster.
+6. **Correct-vs-incorrect comparisons** (≥ 30/≥ 30 per class) are rarely eligible in the pilot. Low coverage is expected at the benchmark too; it is reported, not relaxed. Alternative thresholds change coverage and, in some specifications, direction (pilot: m8-pilot §11).
+7. **Subset-size stability** is conditional on the existing subset.
+8. **Degenerate-vector report.** It is a tested CLI report, not a content-addressed artifact (ADR-017 F4).
+9. **Figure layout audit.** It covers text only; annotation-to-marker overlap was checked visually. Captions are drafts.
+10. **Fonts.** STIXGeneral, TrueType-embedded; Type 1 would need TeX (not installed).
 
-## 6. Decisions for the lead
+## 7. Decisions taken during the corrections (no consequential methodological decision)
 
-**From the SAP audit (none implemented; scientific implications in [sap-audit.md §3](sap-audit.md)):**
-1. **F1:** make the coverage of correctness, available-pairs and flag-excluded sensitivity estimates at non-primary labelled checkpoints uniform. It currently depends on whether the checkpoint coincides with the primary.
-2. **F2:** add the correctness threshold sensitivity (validation balanced-accuracy threshold, training prior), or record it as deferred.
-3. **F3:** add the probability-bin descriptive summaries and the temperature-scaling sensitivity for RQ3, or record them as deferred.
-4. **F4 and F7:** tests for the degenerate-vector report, and a family-level reason column. Both are routine engineering.
+These are routine choices within the approved scope, documented in ADR-017:
+- the probability-bin summaries use the four labelled states, with the primary reported as such and the others classified as sensitivity, as SAP §6.3 specifies for model states;
+- per-state temperature-scaled bins are stored as the inputs of the across-state calibration sensitivity;
+- both targets and both models are summarised, classified by SAP §9.4;
+- "not applicable" marks thresholds not recorded by an evaluation configuration.
 
-**Phase decisions:**
-5. **Phase 1 closure.**
-6. **Phase 2 authorisation:**
-   - the benchmark experiment configuration (F5);
-   - the full benchmark run (≈ 90 CPU-hours, dominated by attribution);
-   - the designs of E2–E6, including E4 for H2.
+None changes a hypothesis, an estimand, a threshold or a primary analysis.
+
+## 8. Decisions required to begin Phase 2
+
+1. **Authorise Phase 2.**
+2. **Benchmark experiment configuration (F5).** Approve the configuration, which is the first Phase 2 task, before any benchmark execution:
+   - 19 datasets, MLP and logistic regression, 5 seeds;
+   - the probability target at the labelled checkpoints;
+   - the subset-size settings;
+   - store and cache locations.
+3. **Compute platform.** Choose laptop or cluster:
+   - Slurm validation of the array template on a small slice;
+   - worker counts and memory limits (KernelSHAP ≈ 3.5 GB per process at d = 500).
+4. **Execution plan.** Stage order and checkpoints for review: a dry-run plan, then a small benchmark slice, then the full run; and which interim outputs the lead reviews before the analyses are inspected.
+5. **Benchmark run authorisation:** ≈ 90 CPU-hours (plausible 55–110), ≈ 20 GB.
+6. **E2–E6 designs**, including E4 for H2 and S2:
+   - their configurations;
+   - the hypothesis families of E2, E3 and E5;
+   - when to recompute the final Holm adjustment.
+7. **Reporting for the paper.** Which supplementary outputs go in, and in what order:
+   - ST1;
+   - the probability-bin summaries;
+   - the correctness-threshold sensitivity;
+   - the labelled-checkpoint sensitivities.
+
+   Also the final captions.

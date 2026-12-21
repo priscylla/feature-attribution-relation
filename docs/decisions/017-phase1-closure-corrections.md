@@ -134,3 +134,31 @@ This no longer depends on whether a labelled step coincides with the primary one
 **Primary estimates.** Every confirmatory and primary estimate is unchanged, and is checked against analyses v7.
 
 **What changes.** Sensitivity specifications at non-primary labelled checkpoints gain the runs whose labelled step does not coincide with the primary one. Their family-level summaries therefore change; this is quantified at implementation.
+
+## Implementation and validation (addendum, 2026-12-21)
+
+**Records:**
+- code `e137244` (`farel.analysis.labelled`; changes to `stage`, `inference`, `classes`);
+- analysis_runs v3 and analyses v8: `analysis-ad2f024ebe2e`;
+- figures stage 6 (unchanged code): `figures-e45eec9acc88`.
+
+Only the 56 dependent tasks were recomputed: 36 per-run analyses, 18 subset-size artifacts (content unchanged), the analysis and the figures. Everything upstream was reused. Evidence: [m8-pilot.md §11](../pilot/m8-pilot.md).
+
+**Unchanged:**
+- every pre-existing run-level row, including all primary, confirmatory and secondary estimates;
+- the hypotheses table (Holm, BY);
+- every per-state table;
+- the figure source data and ST1.
+
+**F1 changes (quantified).**
+- 3,756 family-level sensitivity summaries changed. All of them are correctness, available-pairs or flag-excluded estimands at the minimum-validation-loss or maximum-validation-ROC-AUC checkpoints; none is confirmatory or secondary.
+- **Cause:** these summaries previously contained only the runs whose labelled step coincided with the primary one.
+- **Defined families:** rose from 1 to 3 in 900 specifications.
+- **Size of change:** median |Δ mean| 0.020, 90th percentile 0.34, maximum 0.93.
+- **Direction:** 499 sign changes.
+
+**Implementation choices within the approved scope (routine; documented here):**
+- probability-bin summaries are computed at the four labelled states, with the primary state reported as such and the others classified as sensitivity, matching SAP §6.3's model states;
+- per-state temperature-scaled bins are stored as the inputs of the across-state calibration sensitivity;
+- both attribution targets and both models are summarised, classified by SAP §9.4 (the probability target as sensitivity, logistic regression as exploratory);
+- "not applicable" marks a correctness threshold that the evaluation configuration does not record.

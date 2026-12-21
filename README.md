@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1, milestones M0–M2 complete (approved).** The final, frozen benchmark is benchmark-v6: 19 datasets, 15 independent dataset-family units ([docs/datasets/benchmark-v6.md](docs/datasets/benchmark-v6.md), manifest `configs/benchmark/benchmark-v6.yaml`). M3 (models, training, checkpoints, prediction records; [ADR-011](docs/decisions/011-models-training-and-records.md)) is implemented; attributions and agreement metrics come in M5–M6.
+Status: **Phase 1 (framework and pilot, M0–M8) is closed (2026-12-21)**; see the [Phase 1 completion report](docs/phase1-report.md) and the [SAP implementation audit](docs/sap-audit.md). The final, frozen benchmark is benchmark-v6: 19 datasets, 15 independent dataset-family units ([docs/datasets/benchmark-v6.md](docs/datasets/benchmark-v6.md), manifest `configs/benchmark/benchmark-v6.yaml`). The statistical analysis plan (SAP v2.0, [docs/analysis-protocol.md](docs/analysis-protocol.md)) is frozen. Phase 2 (benchmark execution and the E2–E6 designs) has not started.
 
 ## Setup
 
@@ -76,6 +76,9 @@ uv run farel pipeline run --config configs/pilot/m3.yaml --stages attribute --me
 # M8 (ADR-016): the runner also computes the subset-size stability (stage subset_size,
 # logit) and the figures (stage figures: PDF, PNG and verified source-data CSV per figure)
 uv run farel pipeline run --config configs/pilot/m3.yaml --stages subset_size figures
+# The combined analysis also holds the matched-dataset comparison of k (k_matched_*; SAP §3.1),
+# labelled-checkpoint coverage, correctness-threshold sensitivities and probability-bin
+# summaries (ADR-017); `farel analysis report` exports every table to CSV.
 
 # Full reproduction of the final benchmark: docs/datasets/benchmark-v6.md, section 7
 ```
@@ -100,7 +103,9 @@ src/farel/
   agreement/     pairwise agreement metrics (FA/SA/RA/SRA, rank correlations, cosine), tie
                  expectations, vector diagnostics, stages vector_diagnostics and agreements (M6)
   analysis/      SAP v2.0: aggregation, estimands, hierarchical inference, multiplicity,
-                 stage analyses, frozen-protocol record (M6)
+                 stage analyses, frozen-protocol record (M6); subset-size stability (M8);
+                 matched-dataset k comparison; labelled-checkpoint sensitivities and
+                 probability bins (ADR-017)
   attribution/   ten attribution methods, shared backgrounds, stability calibration (M5)
 configs/         benchmark/ (benchmark manifest), datasets/ (discovery pool, TabZilla list, feature
                  overrides, dataset rules, reviewed decisions), pilot/ (data, M3 pilot), probe/, smoke/

@@ -204,3 +204,26 @@ The v3 package is kept as `m8-review-v3`.
 | Frozen inputs | SAP SHA-256 `241012b6…` equals the freeze record (last change `b89611b`); benchmark-v6 SHA-256 `3c846400…` equals the pinned value (last change `0e400df`) |
 | Tests | 504 offline and 2 network tests pass; ruff clean |
 | Cost | Analysis and figures: 62 s, 1.6 GB peak |
+
+## 11. Phase 1 closure corrections (ADR-017, 2026-12-21)
+
+**Provenance:**
+- code `e137244`;
+- `analysis-ad2f024ebe2e` (analysis_runs v3, analyses v8);
+- `figures-e45eec9acc88`;
+- package `reports/generated/m8-review/` plus `m8-review.zip`, with `analysis_exports/` (not versioned; v6 kept as `m8-review-v6`).
+
+| Check | Result |
+|---|---|
+| Unchanged estimates | Every v7 run-level row identical in v8: run estimates 105,306, state-local 188,640, correctness at 0.5 4,952, hypotheses 21, and all other per-state tables. Figure source data, ST1 and subset-size content identical apart from provenance IDs. Matched-k: H1 FA 0.454696 / 0.527478 / 0.676741, unchanged. |
+| F1 coverage | 36,288 expected labelled-checkpoint estimands: 26,952 defined, 5,880 undefined (correct-vs-incorrect below 30/30), 3,456 ineligible (k = 10 on MagicTelescope), 0 not applicable, **0 uncomputed** |
+| F1, previously uncomputed matched-k rows (1,284) | 1,080 defined, 204 undefined (30/30 rule); none uncomputed |
+| F1 changes | 3,756 family-level sensitivity summaries changed, all F1-affected and none confirmatory or secondary. Correctness at maximum validation ROC-AUC 252 and minimum validation loss 84; local available-pairs and flag-excluded at maximum validation ROC-AUC 1,080 + 1,080 and at minimum validation loss 630 + 630. Defined families rose from 1 to 3 in 900; median \|Δ mean\| 0.020 (90th percentile 0.34, maximum 0.93); 499 sign changes. |
+| F2 thresholds (336 specifications compared with 0.5, 240 defined at both) | Validation balanced-accuracy threshold: median \|Δ\| 0.012 (maximum 0.25); 44 sign differences; more defined families in 84. Training prior: median \|Δ\| 0.011 (maximum 0.29); 90 sign differences; more defined families in 42. MLP logit FA@3, primary: 0.0173 (0.5), 0.0175 (validation balanced accuracy), 0.0118 (prior), one defined family each. |
+| F3 bins | 5,000 per-state bin rows (106 empty, kept); 800 summaries. MLP logit primary confidence: [0.9, 1.0] holds 73.5% of instances raw and 64.1% temperature-scaled; same eligible instances on both scales. |
+| Independent validation (SciPy and pandas, evaluation files read directly) | F1 local (available pairs, FA@5, \|z\|): 100 estimates, maximum difference 9e-17. F2 (validation balanced accuracy, SA@3): 100, exact. F3: 2,500 bins (counts and means) and 800 aggregated summaries, exact. Matched k: 15,408 defined, exact. |
+| F4, F7 | Degenerate-vector report: 4 unit tests plus a CLI integration test (denominators equal the vectors at every grouping). Family eligibility and reasons; MagicTelescope listed for FA@10 as `k_ineligible: k >= d for every dataset`. |
+| Reproducibility | All 56 new artifacts (650 files) byte-identical across the main store (1 worker), a clone with 4 workers and a clone in-process with another hash seed. A rerun executes 0 tasks; `store verify` passes all 1,730 artifacts. |
+| Frozen inputs | SAP SHA-256 `241012b6…` and benchmark-v6 `3c846400…` unchanged |
+| Tests | 542 offline and 2 network tests pass; ruff clean |
+| Cost | 56 tasks: 320 s with one worker, 2.4 GB peak |
