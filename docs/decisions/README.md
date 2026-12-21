@@ -20,6 +20,7 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [014](014-agreement-and-analysis-plan.md) | Attribution agreement (M6) and the frozen statistical analysis plan v2.0; corrections after review; implementation of the matched-dataset k comparison | Accepted (M6 closed 2026-12-20; implementation addendum 2026-12-21) |
 | [015](015-stage-runner-and-streaming-analysis.md) | Stage runner, dry run, resumable parallel execution, streaming analysis (M7) | Accepted (amended after review; M7 closed 2026-12-20) |
 | [016](016-visualization-and-subset-size.md) | Scientific visualisation and nested explanation-subset size evaluation (M8); corrections after review; visualisation and reporting revision; final figure decisions and table ST1 | Accepted (amended three times) |
+| [017](017-phase1-closure-corrections.md) | Phase 1 closure corrections: uniform labelled-checkpoint coverage, correctness thresholds, probability-bin summaries (fixed bins), degenerate-vector report tests, family-level reasons | Accepted |
 
 ## Template
 
