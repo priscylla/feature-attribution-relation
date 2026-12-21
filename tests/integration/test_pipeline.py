@@ -532,7 +532,7 @@ def test_partial_analysis_is_labelled_everywhere(exp, tmp_path):
               allow_partial=True)
     s = ArtifactStore(part)
     names = [f.stem for f in s.path(ANALYSIS_STAGE, rep.analysis_id).glob("*.parquet")]
-    assert len(names) == 16  # v6: + target_comparison_local
+    assert len(names) == 20  # v6: + target_comparison_local; v7: + 4 k_matched tables
     for name in names:
         t = load_analysis_table(s, rep.analysis_id, name)
         assert set(NEW_COLUMNS["*"]) <= set(t.columns), name
@@ -667,7 +667,11 @@ def test_figures_manifest_verification_and_reproducible_exports(exp, tmp_path, m
     meta = load_figures_meta(s, fid)
     tiers = [v["tier"] for v in meta["figures"].values()]
     assert tiers.count("main") == 4 and tiers.count("supplementary") == 4
-    assert tiers.count("review alternative") == 1  # M4 layout B
+    assert tiers.count("alternative: linear x axis") == 1  # M4 (layout B, symlog default)
+    st1 = meta["tables"]["ST1_k_matched"]
+    assert st1["values_verified"] > 0 and st1["tier"] == "supplementary table"
+    for f in st1["files"]:
+        assert (s.path("figures", fid) / f).stat().st_size > 0
     assert all(v["values_verified"] > 0 for v in meta["figures"].values())
     assert meta["experiment_complete"] and "outcome-independent" in meta["selection_rule"]
     assert meta["styles"] == ["development", "publication"]

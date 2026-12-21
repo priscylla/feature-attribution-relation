@@ -9,8 +9,8 @@ Statistical estimands are never computed here: they come from the analysis layer
 
 Main paper (provisional): M1 family-level H1 forest; M2 ROC-AUC and FA@3 trajectories;
 M3 RQ2 training-progression robustness; M4 RQ3 local agreement against confidence and
-signed margin by true class (layout A; layout B, datasets as columns, is rendered as a
-review alternative). Supplementary: S1 method-pair FA@3 heatmaps (lower triangle; split
+signed margin by true class (layout B, datasets as columns; symlog x axis, with the
+linear-axis alternative kept). Supplementary: S1 method-pair FA@3 heatmaps (lower triangle; split
 over pages of four panels); S2 subset-size stability; S3 SAP §9.4 sensitivity with the
 families contributing to each row; S4 probability-target sensitivity. A builder returns
 ``(figure, source)`` or ``([figures, ...], source)`` for figures spanning several pages.
@@ -252,8 +252,14 @@ def _tick_label(v: float) -> str:
     return str(int(v)).replace("-", "\u2212")
 
 
+# M4 x axis (display only; values, bins and estimates are unchanged): matplotlib's symmetric
+# log scale, linear for |x| <= linthresh and logarithmic (base 10) beyond; linscale sets the
+# width of the linear region in decades (1 = one decade)
+SYMLOG = {"base": 10, "linthresh": 1.0, "linscale": 1.0}
+
+
 def _set_symlog(ax: plt.Axes, lo: float, hi: float, max_ticks: int) -> None:
-    ax.set_xscale("symlog", linthresh=1.0)
+    ax.set_xscale("symlog", **SYMLOG)
     ticks = _symlog_ticks(lo, hi, max_ticks)
     ax.xaxis.set_major_locator(mticker.FixedLocator(ticks))
     ax.xaxis.set_major_formatter(mticker.FixedFormatter([_tick_label(t) for t in ticks]))
@@ -657,9 +663,10 @@ def _m4_draw(ax: plt.Axes, d: pd.DataFrame) -> str:
             else f"{RHO} undefined")
 
 
-def build_m4(inp: Inputs, layout: str = "A", xscale: str = "symlog"):
-    """M4 in layout ``A`` (datasets as rows, H3a/H3b as columns) or ``B`` (datasets as
-    columns, H3a/H3b as rows); ``xscale`` symlog (display only) or linear."""
+def build_m4(inp: Inputs, layout: str = "B", xscale: str = "symlog"):
+    """M4 in layout ``B`` (datasets as columns, H3a/H3b as rows; approved) or ``A``
+    (datasets as rows); ``xscale``: symlog (approved default; ``SYMLOG``, display only) or
+    linear (kept as the alternative)."""
     if layout not in ("A", "B") or xscale not in ("symlog", "linear"):
         raise ValueError(f"unknown M4 layout {layout!r} or scale {xscale!r}")
     src = _m4_source(inp)
@@ -736,8 +743,9 @@ def build_m4(inp: Inputs, layout: str = "A", xscale: str = "symlog"):
          "other seeds. Colours and marker shapes: true class. ρ_S: the illustrative run's "
          "H3a or H3b estimate, the class-size-weighted within-class Spearman correlation "
          "computed from the individual instances, not from the bin medians shown."
-         + (" x axis: symmetric log scale (linear between -1 and 1), a display transformation "
-            "only; values, bins and estimates are unchanged." if xscale == "symlog" else "")
+         + (" x axis: symmetric log scale (base 10, linear for |x| <= 1, linear region one "
+            "decade wide), a display transformation only; values, bins and estimates are "
+            "unchanged." if xscale == "symlog" else " x axis: linear.")
          + f" Family level: H3a {_family_note(fam['abs_logit'])}; "
          f"H3b {_family_note(fam['true_class_logit'])}.")
     return fig, src
@@ -1252,14 +1260,151 @@ def verify_s4(inp: Inputs, src: pd.DataFrame) -> int:
     return c.n
 
 
+
+# --------------------------------------------------------------------------- ST1 (table)
+
+ST1_ESTIMANDS = [("H1", {**H1}),
+                 ("H3a", {**LOCAL, "predictor": "abs_logit"}),
+                 ("H3b", {**LOCAL, "predictor": "true_class_logit"})]
+ST1_BASES = [("fa", "FA"), ("sa", "SA"), ("ra", "RA"), ("sra", "SRA")]
+ST1_COLS = ("mean", "median", "n_positive", "n_negative", "n_datasets_matched",
+            "n_datasets_defined", "n_families_matched", "n_families_defined",
+            "n_datasets_planned", "n_families_planned", "contributors_differ_across_k",
+            "datasets_missing_vs_other_k", "undefined_datasets", "status",
+            "all_eligible_mean", "all_eligible_n_families_defined")
+ST1_POP_COLS = ("family", "d", "matched", "reason")
+
+
+def _st1_rows(summary: pd.DataFrame) -> pd.DataFrame:
+    parts = []
+    for est, spec in ST1_ESTIMANDS:
+        q = summary
+        for k, v in spec.items():
+            if k != "metric":
+                q = q[q[k] == v]
+        q = q[q["base"].isin([b for b, _ in ST1_BASES])]
+        parts.append(q.assign(estimand=est))
+    out = pd.concat(parts, ignore_index=True)
+    order = {b: i for i, (b, _) in enumerate(ST1_BASES)}
+    return out.assign(_o=out["base"].map(order)).sort_values(
+        ["estimand", "_o", "k"], kind="stable").drop(columns="_o").reset_index(drop=True)
+
+
+def build_st1(inp: Inputs) -> tuple[dict[str, str], pd.DataFrame]:
+    """Supplementary table: matched-dataset comparison of k (SAP §3.1) for the confirmatory
+    estimands with FA, SA, RA and SRA, next to the all-eligible analysis; and the matched
+    population. Returns the Markdown and LaTeX renderings and the source data."""
+    est = _st1_rows(inp.table("k_matched_summary"))
+    pop = inp.table("k_matched_population")
+    src = pd.concat([
+        est.assign(level="estimate")[["level", "estimand", "base", "k", "metric", *ST1_COLS]],
+        pop.assign(level="population")[["level", "dataset_key", *ST1_POP_COLS]]],
+        ignore_index=True)
+    e = src[src.level == "estimate"]
+    p = src[src.level == "population"]
+    pm = p[p.matched.astype(bool)]
+    nm, fm = len(pm), pm.family.nunique()
+    npl, fpl = len(p), p.family.nunique()
+    name = dict(ST1_BASES)
+
+    def num(v: float) -> str:
+        return "" if not np.isfinite(v) else f"{v:.3f}"
+
+    def differ(x: pd.Series) -> str:
+        if not bool(x.contributors_differ_across_k):
+            return "no"
+        miss = x.datasets_missing_vs_other_k
+        return f"yes (missing here: {miss})" if isinstance(miss, str) and miss else "yes"
+
+    head = ("| Estimand | Metric | k | Matched mean | Families defined / matched | Datasets "
+            "defined / matched | All-eligible mean (families) | Contributors differ across "
+            "k |\n|---|---|---|---|---|---|---|---|")
+    md_rows = [f"| {x.estimand} | {name[x.base]}@{int(x.k)} | {int(x.k)} | {num(x['mean'])} | "
+               f"{int(x.n_families_defined)} / {int(x.n_families_matched)} | "
+               f"{int(x.n_datasets_defined)} / {int(x.n_datasets_matched)} | "
+               f"{num(x.all_eligible_mean)} ({int(x.all_eligible_n_families_defined)}) | "
+               f"{differ(x)} |" for _, x in e.iterrows()]
+    excluded = "; ".join(f"{x.dataset_key} ({x.reason})" for x in p.itertuples()
+                         if not x.matched) or "none"
+    if not len(e):
+        md_rows = ["| (no specification is estimated at more than one k in this experiment) "
+                   "| | | | | | | |"]
+    caption = (f"Matched-dataset comparison of k (SAP §3.1; sensitivity, descriptive, no "
+               f"tests): MLP, logit target, complete case; {nm} of {npl} planned datasets "
+               f"({fm} of {fpl} families) are eligible for every k (k < d). Run -> dataset -> "
+               "family arithmetic means over the matched datasets, equal family weights; the "
+               "all-eligible estimate (every dataset with k < d) is shown for comparison. "
+               f"Excluded datasets: {excluded}.")
+    md = f"{caption}\n\n{head}\n" + "\n".join(md_rows) + "\n"
+
+    def tex(v: float) -> str:
+        return "--" if not np.isfinite(v) else f"${v:.3f}$"
+
+    tex_rows = [f"{x.estimand} & {name[x.base]}@{int(x.k)} & {tex(x['mean'])} & "
+                f"{int(x.n_families_defined)}/{int(x.n_families_matched)} & "
+                f"{int(x.n_datasets_defined)}/{int(x.n_datasets_matched)} & "
+                f"{tex(x.all_eligible_mean)} ({int(x.all_eligible_n_families_defined)}) \\\\"
+                for _, x in e.iterrows()]
+    latex = ("% " + caption.replace("%", "\\%") + "\n\\begin{tabular}{llrccr}\n\\toprule\n"
+             "Estimand & Metric & Matched mean & Families & Datasets & All-eligible mean "
+             "(families) \\\\\n\\midrule\n" + "\n".join(tex_rows)
+             + "\n\\bottomrule\n\\end{tabular}\n")
+    return {"md": md, "tex": latex, "caption": caption}, src
+
+
+def verify_st1(inp: Inputs, src: pd.DataFrame) -> int:
+    c = _Checker("ST1")
+    fresh = _st1_rows(inp.fresh("k_matched_summary")).set_index(["estimand", "metric"])
+    e = src[src.level == "estimate"].set_index(["estimand", "metric"])
+    c.keys(set(e.index), set(fresh.index), "estimates")
+    for k, x in e.iterrows():
+        for col in (*ST1_COLS, "base", "k"):
+            c.eq(x[col], fresh.loc[k, col], f"{k} {col}")
+    # population: re-derived independently from the effective d of every planned dataset
+    # (agreement metadata) and the configured k values
+    d_of = inp.runs.drop_duplicates("dataset_key").set_index("dataset_key")["d"]
+    ks = sorted(int(col[len("eligible_k"):]) for col in inp.fresh("k_matched_population")
+                .columns if col.startswith("eligible_k"))  # the configured k values
+    if not ks:
+        raise SourceMismatch("ST1: no configured k values in the population table")
+    fam = inp.family_of
+    planned = sorted({u[0] for u in inp.meta["completeness"]["planned"]})
+    p = src[src.level == "population"].set_index("dataset_key")
+    c.keys(set(p.index), set(planned), "population")
+    for ds in planned:
+        d = d_of.get(ds)
+        c.eq(p.loc[ds, "matched"], bool(d is not None and all(k < d for k in ks)),
+             f"{ds} matched")
+        c.eq(p.loc[ds, "family"], fam[ds], f"{ds} family")
+        if d is not None:
+            c.eq(p.loc[ds, "d"], d, f"{ds} d")
+            bad = [k for k in ks if not k < d]
+            c.eq(p.loc[ds, "reason"], "eligible for every k" if not bad else
+                 f"k_ineligible: k = {', '.join(map(str, bad))} >= d = {d}", f"{ds} reason")
+        else:
+            c.eq(str(p.loc[ds, "reason"]).startswith("unknown d"), True, f"{ds} reason")
+    matched = p[p.matched.astype(bool)]
+    for col, v in (("n_datasets_matched", len(matched)),
+                   ("n_families_matched", matched.family.nunique()),
+                   ("n_datasets_planned", len(planned)),
+                   ("n_families_planned", len({fam[x] for x in planned}))):
+        for x in e[col]:
+            c.eq(x, v, col)
+    return c.n
+
+
+TABLES: dict[str, tuple[str, Callable, Callable]] = {
+    "ST1_k_matched": ("supplementary table", build_st1, verify_st1),
+}
+TABLE_COLUMNS = {"ST1_k_matched": (*ST1_COLS, *ST1_POP_COLS)}
+
 FIGURES: dict[str, tuple[str, Callable, Callable]] = {
     "M1_h1_forest": ("main", build_m1, verify_m1),
     "M2_trajectories": ("main", build_m2, verify_m2),
     "M3_rq2_training_progression": ("main", build_m3, verify_m3),
-    "M4_rq3_local": ("main", build_m4, verify_m4),
-    # review alternative (M8 visual review): datasets as columns; removed once a layout is
-    # chosen
-    "M4_rq3_local_layout_B": ("review alternative", partial(build_m4, layout="B"), verify_m4),
+    "M4_rq3_local": ("main", build_m4, verify_m4),  # layout B, symlog x axis (approved)
+    "M4_rq3_local_linear": ("alternative: linear x axis", partial(build_m4, xscale="linear"),
+                            verify_m4),
     "S1_pair_heatmap": ("supplementary", build_s1, verify_s1),
     "S2_subset_size_stability": ("supplementary", build_s2, verify_s2),
     "S3_sap_sensitivity": ("supplementary", build_s3, verify_s3),
@@ -1275,7 +1420,7 @@ PLOTTED = {
     "M3_rq2_training_progression": ("value", "status", "ci_low", "ci_high", "n_runs",
                                     "n_runs_defined"),
     "M4_rq3_local": _M4_PLOTTED,
-    "M4_rq3_local_layout_B": _M4_PLOTTED,
+    "M4_rq3_local_linear": _M4_PLOTTED,
     "S1_pair_heatmap": ("mean", "n_families", "n_datasets", "n_runs"),
     "S2_subset_size_stability": S2_COLS,
     "S3_sap_sensitivity": ("value", "fisher_mean", "status", "class", *S3_COVERAGE),

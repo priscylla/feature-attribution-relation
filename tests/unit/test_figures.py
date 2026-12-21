@@ -61,7 +61,8 @@ def _pages(figs):
 
 def test_all_figures_render_in_both_styles(rendered):
     out, manifest = rendered
-    assert len(manifest) == 9  # 8 figures + the M4 layout-B review alternative
+    assert len(manifest) == 9  # 8 figures + the M4 linear-axis alternative
+    assert build.build_m4.__defaults__ == ("B", "symlog")  # approved default
     assert manifest["S1_pair_heatmap"]["pages"] == 2  # 6 panels: 4 + 2
     for name, e in manifest.items():
         assert e["values_verified"] > 0, name
@@ -344,3 +345,29 @@ def test_coinciding_checkpoints_are_represented(syn):
     g = s4[s4.panel == "global"]
     assert g.coincides.any() and "coincid" in fig.farel_note
     assert build.S4_REQUIREMENT in fig.farel_note
+
+
+def test_st1_k_matched_table_is_verified_at_benchmark_scale(syn, tmp_path):
+    """ST1: matched-dataset comparison of k (SAP §3.1): 14 datasets in 12 families at
+    benchmark scale; every reported quantity verified; alterations detected."""
+    from farel.figures.stage import render_tables
+
+    texts, src = build.build_st1(syn)
+    e = src[src.level == "estimate"]
+    assert (e.n_datasets_matched == 14).all() and (e.n_families_matched == 12).all()
+    assert (e.n_datasets_planned == 19).all() and (e.n_families_planned == 15).all()
+    assert set(e.estimand) == {"H1", "H3a", "H3b"} and set(e.k) == {3, 5, 10}
+    assert "no tests" in texts["caption"] and "\\toprule" in texts["tex"]
+    assert build.verify_st1(syn, src) > 0
+    for col in build.TABLE_COLUMNS["ST1_k_matched"]:
+        rows = src.index[src[col].notna()]
+        assert len(rows), col
+        bad = src.copy()
+        i = rows[len(rows) // 2]
+        bad.at[i, col] = _alter(bad.at[i, col])
+        with pytest.raises(build.SourceMismatch):
+            build.verify_st1(syn, bad)
+    m = render_tables(syn, tmp_path)
+    assert m["ST1_k_matched"]["values_verified"] > 0
+    for f in m["ST1_k_matched"]["files"]:
+        assert (tmp_path / f).stat().st_size > 0

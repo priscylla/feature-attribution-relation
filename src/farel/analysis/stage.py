@@ -36,6 +36,15 @@ runs; only run-level estimates and family summaries are held in memory. Files::
     family_inference.parquet     family-level summaries and tests for every estimand, with its
                                  SAP §9.4 class, tags and inferential use
     hypotheses.parquet           H1, H2, H3a, H3b (Holm) and S1a-S4 (BY; BH sensitivity)
+    k_matched_population.parquet per planned dataset: effective d, eligibility for every
+                                 configured k, membership of the matched-dataset population and
+                                 the reason (SAP §3.1)
+    k_matched_dataset_estimates.parquet, k_matched_family_estimates.parquet
+                                 hierarchy of every top-k specification compared across k,
+                                 restricted to the matched datasets before aggregation
+    k_matched_summary.parquet    family-level summaries per specification and k (planned,
+                                 matched, defined and excluded datasets and families; reasons;
+                                 contributing datasets; all-eligible mean alongside); no tests
     analysis.json                configuration, protocol record, notes
 """
 
@@ -83,6 +92,7 @@ from farel.analysis.inputs import (
     completeness_record,
     verify_run_inputs,
 )
+from farel.analysis.k_matched import k_matched_analysis, matched_population
 from farel.analysis.protocol import protocol_file_sha256, protocol_record
 from farel.analysis.specs import AnalysisConfig
 from farel.data.manifest import BenchmarkManifest
@@ -101,7 +111,9 @@ ANALYSIS_STAGE = "analyses"
 #    table; partial analyses never reject and are not reportable as confirmatory (M7 review)
 # 6: matched local (H3a/H3b) comparison of the attribution targets on the intersection of
 #    eligible instances (table target_comparison_local; M8 review); other tables unchanged
-ANALYSIS_STAGE_VERSION = 6
+# 7: matched-dataset comparison of k values (SAP §3.1, §9.4; tables k_matched_*); existing
+#    tables unchanged
+ANALYSIS_STAGE_VERSION = 7
 # analysis_runs 2: exact input-key verification (refuses mismatches); condition_id recorded
 ANALYSIS_RUN_STAGE, ANALYSIS_RUN_STAGE_VERSION = "analysis_runs", 2
 PROVENANCE_COLUMNS = ("analysis_id", "experiment_complete", "sap_version")
@@ -817,13 +829,27 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
         run_est = pd.concat([run_est.reset_index(drop=True), cls], axis=1)
         h, inference = family_level(run_est, config)
         hyp = hypotheses_table(inference, config, complete)
+        # matched-dataset comparison of k (SAP §3.1): population from the configured k and
+        # the effective feature counts recorded by the agreement stage
+        agreements = []
+        for r in rows.itertuples():
+            am = load_agreement_meta(store, r.agreement_id)
+            agreements.append({"dataset_key": r.dataset_key, "n_features": am["n_features"],
+                               "ks": am["config"]["ks"], "k_eligible": am["k_eligible"]})
+        population, ks = matched_population(planned["dataset_key"], units, agreements)
+        km = k_matched_analysis(run_est, population, ks, inference, SPEC_KEYS,
+                                NON_CORRELATION, config.fisher_clip)
         comparison = pd.concat(comparisons, ignore_index=True) if comparisons else pd.DataFrame()
         local_cmp = (pd.concat(local_comparisons, ignore_index=True) if local_comparisons
                      else pd.DataFrame())
         files = {"run_estimates": run_est, "target_comparison": comparison,
                  "target_comparison_local": local_cmp,
                  "dataset_estimates": h["datasets"], "family_estimates": h["families"],
-                 "family_inference": inference, "hypotheses": hyp}
+                 "family_inference": inference, "hypotheses": hyp,
+                 "k_matched_population": km["population"],
+                 "k_matched_dataset_estimates": km["datasets"],
+                 "k_matched_family_estimates": km["families"],
+                 "k_matched_summary": km["summary"]}
         for name, df in files.items():
             write_parquet(df.reset_index(drop=True).assign(**prov), out / f"{name}.parquet",
                           metadata=meta)
@@ -846,7 +872,10 @@ def run_analysis(store: ArtifactStore, rows: pd.DataFrame, config: AnalysisConfi
                         "PARTIAL EXPERIMENT: planned runs or inputs are missing (see "
                         "completeness); not a complete analysis." if not completeness["complete"]
                         else "Complete: every planned (dataset, model, seed, target) present.",
-                        "Pilot analyses are implementation validation, not confirmatory."]},
+                        "Pilot analyses are implementation validation, not confirmatory.",
+                        "k matched-dataset comparison (SAP §3.1): datasets eligible for every "
+                        f"configured k ({', '.join(map(str, ks))}); sensitivity, descriptive, "
+                        "no tests; the all-eligible analyses are unchanged."]},
                    out / "analysis.json")
         return {"n_runs": len(rows), "n_estimands": len(inference),
                 "complete": completeness["complete"],

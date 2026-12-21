@@ -18,8 +18,9 @@ import pandas as pd
 
 from farel.agreement.pairs import N_PAIRS
 from farel.analysis.classes import classify
+from farel.analysis.k_matched import k_matched_analysis, matched_population
 from farel.analysis.specs import AnalysisConfig
-from farel.analysis.stage import SPEC_KEYS, family_level, hypothesis_index
+from farel.analysis.stage import NON_CORRELATION, SPEC_KEYS, family_level, hypothesis_index
 from farel.figures.build import H1, LOCAL, RQ2_VARIANTS, S3_SPECS, Inputs
 from farel.models.schedule import training_steps
 from farel.models.specs import TrainingCheckpointSchedule
@@ -118,6 +119,11 @@ def synthetic_inputs(seed: int = 0, n_datasets: int = 19, n_families: int = 15,
                 # run-level estimates: H1 variants, S3 specifications, local H3a/H3b
                 specs = [{**H1, "variant": v, "estimator": e} for v, e, _ in RQ2_VARIANTS]
                 specs += [{**H1, **u} for _, u in S3_SPECS]
+                # k sensitivity of H1 (SA, RA, SRA) and of H3a/H3b (FA)
+                specs += [{**H1, "metric": f"{b}_k{kk}"} for b in ("sa", "ra", "sra")
+                          for kk in (5, 10)]
+                specs += [{**LOCAL, "predictor": p, "metric": f"fa_k{kk}"}
+                          for p in ("abs_logit", "true_class_logit") for kk in (5, 10)]
                 specs += [{**LOCAL, "target": t, "predictor": p}
                           for t in ("logit", "probability")
                           for p in ("abs_logit", "true_class_logit")]
@@ -183,7 +189,15 @@ def synthetic_inputs(seed: int = 0, n_datasets: int = 19, n_families: int = 15,
                         for kk in run_est[SPEC_KEYS].itertuples(index=False, name=None)])
     run_est = pd.concat([run_est, cls], axis=1)
     h, inference = family_level(run_est, AnalysisConfig(n_boot=n_boot))
-    tables = {"run_estimates": run_est, "dataset_estimates": h["datasets"],
+    units_df = pd.DataFrame({"dataset_key": keys, "family": [fam_of[k] for k in keys],
+                             "origin": [origin[k] for k in keys]})
+    population, ks = matched_population(
+        keys, units_df, [{"dataset_key": k, "n_features": d_of[k], "ks": [3, 5, 10],
+                          "k_eligible": {str(kk): kk < d_of[k] for kk in (3, 5, 10)}}
+                         for k in keys])
+    km = k_matched_analysis(run_est, population, ks, inference, SPEC_KEYS, NON_CORRELATION)
+    tables = {"k_matched_population": population, "k_matched_summary": km["summary"],
+              "run_estimates": run_est, "dataset_estimates": h["datasets"],
               "family_estimates": h["families"], "family_inference": inference,
               "state_agreement": pd.DataFrame(sa_rows),
               "instance_agreement": pd.concat(ia_rows, ignore_index=True),

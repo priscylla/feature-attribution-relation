@@ -5,6 +5,7 @@
     <name>.publication.pdf/.png            publication style
     <name>_p<i>[.publication].pdf/.png     pages of a figure split over several pages (S1)
     <name>.csv                             source data, verified against the source tables
+    <table>.csv, <table>.md, <table>.tex   supplementary tables (source data and renderings)
     figures.json                           manifest: tier, captions, files, values verified,
                                            font and layout audits, selection rule, status,
                                            provenance
@@ -19,7 +20,7 @@ from typing import Any
 import matplotlib
 
 from farel.analysis.protocol import protocol_record
-from farel.figures.build import FIGURES, Inputs
+from farel.figures.build import FIGURES, TABLES, Inputs
 from farel.figures.specs import FigureConfig
 from farel.figures.style import (
     MODES,
@@ -44,8 +45,10 @@ from farel.storage import ArtifactStore, read_json, write_json
 # 5: S3 planned families from the experiment's planned units (v4 counted the units
 #    mapping, i.e. the benchmark's 15 families, in the pilot); x labels clear of the status
 #    line (v4 artifact superseded, retained)
-FIG_STAGE, FIG_STAGE_VERSION = "figures", 5
-FIGURE_SPEC_VERSION = 5
+# 6: M4 layout B with the symlog x axis (approved), the linear-axis alternative kept;
+#    supplementary table ST1 (matched-dataset comparison of k; analyses v7)
+FIG_STAGE, FIG_STAGE_VERSION = "figures", 6
+FIGURE_SPEC_VERSION = 6
 SELECTION_RULE = ("datasets: all if <= max_datasets, else the 0/25/50/75/100th percentiles of "
                   "the input dimension d (positions rounded half up), ordered by d; runs: "
                   "every seed of the primary model drawn, seed min(seeds) highlighted "
@@ -99,6 +102,20 @@ def render_all(inp: Inputs, out: Path, status: str, watermark: str | None,
     return manifest
 
 
+def render_tables(inp: Inputs, out: Path) -> dict[str, Any]:
+    """Build, verify and export every supplementary table (CSV source, Markdown, LaTeX)."""
+    manifest = {}
+    for name, (tier, build, verify) in TABLES.items():
+        texts, src = build(inp)
+        src.to_csv(out / f"{name}.csv", index=False)
+        (out / f"{name}.md").write_text(texts["md"], encoding="utf-8")
+        (out / f"{name}.tex").write_text(texts["tex"], encoding="utf-8")
+        manifest[name] = {"tier": tier, "caption": texts["caption"],
+                          "values_verified": int(verify(inp, src)), "source_rows": len(src),
+                          "files": [f"{name}.csv", f"{name}.md", f"{name}.tex"]}
+    return manifest
+
+
 def materialize_figures(store: ArtifactStore, analysis_id: str, subset_ids: dict[str, str],
                         config: FigureConfig) -> str:
     """``subset_ids``: run_id -> subset_size artifact (logit)."""
@@ -114,9 +131,10 @@ def materialize_figures(store: ArtifactStore, analysis_id: str, subset_ids: dict
         manifest = render_all(inp, out, status, None if complete else "PARTIAL EXPERIMENT",
                               f"{analysis_id}; SAP {sap}; "
                               f"{'complete' if complete else 'PARTIAL'}")
+        tables = render_tables(inp, out)
         write_json({"analysis_id": analysis_id, "experiment_complete": complete,
                     "subset_size_ids": dict(sorted(subset_ids.items())),
-                    "figures": manifest, "config": config,
+                    "figures": manifest, "tables": tables, "config": config,
                     "spec_version": FIGURE_SPEC_VERSION, "style_version": STYLE_VERSION,
                     "styles": list(MODES), "matplotlib": matplotlib.__version__,
                     "protocol": protocol_record(), "selection_rule": SELECTION_RULE,
