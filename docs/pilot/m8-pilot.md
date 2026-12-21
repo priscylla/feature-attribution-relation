@@ -132,3 +132,24 @@ Previews are in `reports/generated/m8-pilot/figures/`, as PDF, PNG and source-da
 3. **Outcome-independent selection.** The rule for more than 6 datasets is tested on synthetic tables only.
 4. **Cosmetic.** In S1 the one-line note sits close to the status line. Fixing it requires a figure-specification version bump, deferred.
 5. **Typesetting.** Font metrics follow matplotlib's bundled DejaVu Sans. Matching the venue's typeface is a later choice.
+
+## 8. Corrections after review (2026-12-20)
+
+**Provenance:** code `a589258` (clean); `analysis-d18497a6e25c` (v6); `figures-37b2ef43b04c` (v3). The visual review package is in `reports/generated/m8-review/` (+ ZIP; not versioned).
+
+| Check | Result |
+|---|---|
+| Pre-existing analysis tables (15) | identical to v5 (`analysis-ccdff822765f`), except the `analysis_id` provenance column |
+| Matched local comparison (684 rows: 18 probability-target runs (12 runs × 21 metric specifications, 6 runs × 15) × 2 estimands; all statuses `ok`) | logit-only and probability-only exclusions: 0. Matched estimates equal the original single-target estimates in **684 of 684** rows, and the originals equal the run-level estimates. **No pilot estimate changes.** |
+| Figure source verification | 6,069 plotted values verified (M1 34, M2 1,359, M3 174, M4 1,520, S1 859, S2 1,353, S3 119, S4 651), including the M4 quartiles and every derived aggregate and count |
+| Synthetic benchmark-scale rendering | all eight figures in both styles; 25,983 values verified on the synthetic tables |
+| Fonts | embedded TrueType subsets only (STIXGeneral / DejaVu Sans); no Type 3 |
+| Reproducibility | analysis (17 files) and figures (41 files) byte-identical in two fresh stores (1 worker canonical; 3 workers reverse); 32 exports identical across 8 processes |
+| Caching | rerun executes 0 tasks; `store verify` clean |
+| Tests | 484 offline and 2 network tests pass; ruff clean |
+| Cost | analysis v6 and figures: 38 s wall, 1.5 GB peak; subset-size artifacts reused |
+
+**Corrections:**
+- **S1:** the footnote spacing is fixed, and the "mean over families" panel now covers every family.
+- **S4:** three panels using the matched estimates.
+- **M4:** class labels are now integers.

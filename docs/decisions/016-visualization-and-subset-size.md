@@ -134,3 +134,62 @@ N = 500 (ADR-003), the frozen SAP v2.0, the hypotheses and the estimands are unc
 - **Eligibility:** every pilot estimate is defined at every n ≥ 50. Correctness eligibility is rare at subsample sizes.
 - **Near-zero flag:** one spambase run, flagged descriptively.
 - **Cost:** 168 CPU-s for the subset-size stage, 5 s for figures.
+
+## Corrections after review (amendment, 2026-12-20)
+
+The lead approved the subset-size methodology and the figure organisation, and conditionally approved M8 closure. The frozen SAP v2.0, N = 500, the hypotheses, the estimands and the eligibility criteria are unchanged.
+
+Code: `296d8be` (analysis v6, figures v2) and `a589258` (figures v3). Evidence: [m8-pilot.md §8](../pilot/m8-pilot.md).
+
+### Matched probability-target comparison (analysis layer; analyses v6)
+
+**New table.** `target_comparison_local` recomputes the H3a and H3b-type class-weighted estimates of **both** attribution targets on the identical intersection of their complete-case-eligible instances, at the primary checkpoint, per metric.
+
+**Minimums:** at least 30 matched instances, and at least 10 per class (`class_adjusted`).
+
+**Recorded:**
+- the eligible count of each target, the matched count and the matched class counts;
+- the logit-only and probability-only exclusions;
+- the matched statuses;
+- the original single-target estimates.
+
+**Usage.** S4 uses the matched estimates. All other tables are unchanged.
+
+**Pilot outcome.** No estimate changes. The two targets' eligible sets coincide at every primary checkpoint, because the degenerate probability vectors occur only at the final checkpoint.
+
+### Figures (stage v3; specification and style v3)
+
+**Statistical computations stay in the analysis layer.**
+
+**Every figure has an independent verifier** that recomputes every plotted quantity from re-read source tables:
+- values;
+- derived aggregates (S1 dataset, family and overall means);
+- the M4 first and third quartiles and bin medians;
+- intervals;
+- displayed counts;
+- labelled checkpoints;
+- highlights;
+- family notes.
+
+`PLOTTED` lists the drawn columns. A test alters each of them in turn and requires detection.
+
+**Scalability:**
+- families and seeds are coloured only when they fit the 8-colour palette, so colours never repeat; otherwise they are drawn neutrally, with a prominent aggregate (M3, S3, S2);
+- S4 has three panels (global, H3a, H3b) encoded by model architecture, with an identity line;
+- S1's overall panel aggregates every MLP run over all families (run → dataset → family → mean), independently of the illustrative panels, and labels the population it represents.
+
+**Benchmark-scale rendering.** All eight figures are rendered and verified on synthetic tables (19 datasets, 15 families, 5 seeds, both models and targets, missing and undefined estimates, coinciding labelled checkpoints) in `farel.figures.synthetic`. These are clearly labelled synthetic examples.
+
+**Styles:**
+- **Development:** kept, with notes and titles.
+- **Publication:** STIXGeneral serif, Times-compatible and bundled with matplotlib, hence platform-identical.
+  - 8.5 pt labels; 7.5 pt ticks and legends; lines ≥ 0.5 pt;
+  - no overall figure titles or in-figure notes (captions are in the manifest; provenance in the manifest and PDF metadata);
+  - panel labels kept;
+  - the pilot status line kept, and watermarks for partial or synthetic outputs.
+
+**Fonts.** Embedded TrueType (Type 42) subsets, with no Type 3. They are audited by `style.pdf_fonts`, a pdffonts substitute, because poppler is not installed. Type 1 export of TeX Gyre Termes would need a TeX installation (alternatives in the review report).
+
+**Determinism.** Constrained-layout positions could differ in the last bits between processes, which was observed as a rare one-file byte difference. Positions are therefore snapped to a 1e-4 figure-fraction grid and the layout is frozen before export. 32 exports are byte-identical across 8 processes, with a cross-process test.
+
+**Versions.** Superseded artifacts are kept: analyses v5 and figures v1 and v2.
