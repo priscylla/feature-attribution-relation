@@ -4,7 +4,7 @@ Framework for studying whether, when and why better-performing models show great
 
 Research questions, experimental roadmap and implementation plan: [docs/research-plan.md](docs/research-plan.md).
 
-Status: **Phase 1 (framework and pilot, M0–M8) is closed (2026-12-21)**; see the [Phase 1 completion report](docs/phase1-report.md) and the [SAP implementation audit](docs/sap-audit.md). The final, frozen benchmark is benchmark-v6: 19 datasets, 15 independent dataset-family units ([docs/datasets/benchmark-v6.md](docs/datasets/benchmark-v6.md), manifest `configs/benchmark/benchmark-v6.yaml`). The statistical analysis plan (SAP v2.0, [docs/analysis-protocol.md](docs/analysis-protocol.md)) is frozen. Phase 2 (benchmark execution and the E2–E6 designs) has not started.
+Status: **Phase 1 (framework and pilot, M0–M8) is closed (2026-12-21)**; see the [Phase 1 completion report](docs/phase1-report.md) and the [SAP implementation audit](docs/sap-audit.md). The final, frozen benchmark is benchmark-v6: 19 datasets, 15 independent dataset-family units ([docs/datasets/benchmark-v6.md](docs/datasets/benchmark-v6.md), manifest `configs/benchmark/benchmark-v6.yaml`). The statistical analysis plan (SAP v2.0, [docs/analysis-protocol.md](docs/analysis-protocol.md)) is frozen. Phase 2 (experimental design and full-scale execution) started on 2026-12-21. The E1/E9 production plan is in [docs/proposals/p2.0-benchmark-execution.md](docs/proposals/p2.0-benchmark-execution.md); its approved planning decisions are in [ADR-018](docs/decisions/018-phase2-e1-e9-production-planning.md). No benchmark experiment has been executed.
 
 ## Setup
 

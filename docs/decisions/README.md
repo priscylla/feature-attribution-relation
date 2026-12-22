@@ -21,6 +21,7 @@ Each methodological or consequential architectural decision gets one record. Rec
 | [015](015-stage-runner-and-streaming-analysis.md) | Stage runner, dry run, resumable parallel execution, streaming analysis (M7) | Accepted (amended after review; M7 closed 2026-12-20) |
 | [016](016-visualization-and-subset-size.md) | Scientific visualisation and nested explanation-subset size evaluation (M8); corrections after review; visualisation and reporting revision; final figure decisions and table ST1 | Accepted (amended three times) |
 | [017](017-phase1-closure-corrections.md) | Phase 1 closure corrections: uniform labelled-checkpoint coverage, correctness thresholds, probability-bin summaries (fixed bins), degenerate-vector report tests, family-level reasons | Accepted (implemented 2026-12-21; Phase 1 closed) |
+| [018](018-phase2-e1-e9-production-planning.md) | Phase 2 E1/E9 production planning: configuration, Euler with PBS Pro, fresh store, code and environment freeze, validation slice, blinding, roadmap order (P2.0 D1–D10) | Accepted (planning only; no execution authorised) |
 
 ## Template
 
